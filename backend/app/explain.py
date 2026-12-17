@@ -20,7 +20,8 @@ def explain(f, cfg):
         data=json.dumps({"model": cfg.ai_model, "max_tokens": 400, "messages": [{"role": "user", "content": prompt}]}).encode(),
         headers={"content-type": "application/json", "x-api-key": cfg.anthropic_key, "anthropic-version": "2023-06-01"})
     try:
-        with urllib.request.urlopen(req, timeout=30) as r:
+        # URL is a fixed https constant above, so no file: or custom scheme is possible.
+        with urllib.request.urlopen(req, timeout=30) as r:  # nosec B310
             data = json.load(r)
         text = "".join(b.get("text", "") for b in data["content"]).strip()
         if text:

@@ -37,8 +37,8 @@ Tests drop and recreate tables: never point them at a real database.
 - mypy reports 3 type-annotation errors (not fixed).
 
 ## Not verified
-- Docker build, Compose, Render blueprint and CI workflow have never been run.
-- `pip-audit`, `npm audit` and `bandit` were not run (not installed). CI is set up to run them.
+- Docker Compose and the Render deployment have not been run.
+- `pip-audit`, `npm audit`, `bandit` and the Docker build run in GitHub Actions; see the Actions tab for results.
 - TypeScript type check not run (React type packages unavailable); esbuild only strips types.
 - The DNS client was tested on crafted replies, not a live resolver. Legacy-TLS detection has no positive test.
 - AI explanations were never called against the live API.
