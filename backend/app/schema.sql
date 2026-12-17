@@ -1,0 +1,19 @@
+CREATE TABLE IF NOT EXISTS users (
+  id BIGSERIAL PRIMARY KEY, email TEXT NOT NULL UNIQUE CHECK (char_length(email) <= 254),
+  password_hash TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash TEXT PRIMARY KEY, user_id BIGINT NOT NULL REFERENCES users ON DELETE CASCADE,
+  csrf TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now(), last_seen TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS targets (
+  id BIGSERIAL PRIMARY KEY, user_id BIGINT NOT NULL REFERENCES users ON DELETE CASCADE,
+  host TEXT NOT NULL, token TEXT NOT NULL, verified_at TIMESTAMPTZ, method TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(), UNIQUE (user_id, host));
+CREATE TABLE IF NOT EXISTS scans (
+  id BIGSERIAL PRIMARY KEY, user_id BIGINT NOT NULL REFERENCES users ON DELETE CASCADE,
+  host TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('queued','running','completed','failed')),
+  progress INT NOT NULL DEFAULT 0, stage TEXT NOT NULL DEFAULT 'Queued', result JSONB, error TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(), finished_at TIMESTAMPTZ);
+CREATE INDEX IF NOT EXISTS scans_user ON scans (user_id, id DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS one_active_scan ON scans (user_id) WHERE status IN ('queued','running');
+CREATE TABLE IF NOT EXISTS audit_log (
+  id BIGSERIAL PRIMARY KEY, at TIMESTAMPTZ NOT NULL DEFAULT now(), user_id BIGINT, ip TEXT, action TEXT NOT NULL, detail TEXT);

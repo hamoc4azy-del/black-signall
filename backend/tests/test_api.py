@@ -1,0 +1,94 @@
+import io, time
+from pypdf import PdfReader
+from tests import fakesite
+from tests.conftest import client, signup
+
+def add(c, url="https://demo.example.com/path"):
+    return c.post("/api/targets", json={"url": url, "authorized": True})
+
+def test_argon2id_and_cookie_flags(app):
+    c = client(app)
+    r = c.post("/api/register", json={"email": "a@example.com", "password": "correct horse battery"})
+    ck = r.headers["set-cookie"].lower()
+    assert "__host-bs_session=" in ck and "httponly" in ck and "secure" in ck and "samesite=strict" in ck
+    assert app.state.db.one("SELECT password_hash FROM users")["password_hash"].startswith("$argon2id$")
+    assert app.state.db.one("SELECT token_hash FROM sessions")["token_hash"] not in ck
+
+def test_security_headers(app):
+    h = client(app).get("/healthz").headers
+    assert "default-src 'none'" in h["content-security-policy"] and h["x-frame-options"] == "DENY" and "strict-transport-security" in h
+
+def test_auth_required(app):
+    c = client(app)
+    for path in ["/api/me", "/api/targets", "/api/scans", "/api/scans/1", "/api/scans/1/report.pdf"]:
+        assert c.get(path).status_code == 401, path
+
+def test_csrf_origin_and_content_type(app):
+    c = signup(app)
+    body = {"url": "demo.example.com", "authorized": True}
+    assert c.post("/api/targets", json=body, headers={"x-csrf-token": "bad"}).status_code == 403
+    assert c.post("/api/targets", json=body, headers={"origin": "https://evil.com"}).status_code == 403
+    assert c.post("/api/targets", content="a=b", headers={"content-type": "application/x-www-form-urlencoded"}).status_code == 415
+    assert client(app).post("/api/login", json={}, headers={"origin": "null"}).status_code == 403
+
+def test_validation_and_sql_injection(app):
+    c = signup(app)
+    assert c.post("/api/targets", json={"url": "demo.example.com", "authorized": True, "user_id": 2}).status_code == 422
+    assert c.post("/api/targets", content="x" * 9000, headers={"content-type": "application/json"}).status_code == 413
+    assert client(app).post("/api/login", json={"email": "a@example.com' OR '1'='1", "password": "x"}).status_code == 401
+    assert app.state.db.one("SELECT count(*) AS n FROM users")["n"] == 1
+
+def test_login_rate_limit(app):
+    signup(app); c = client(app)
+    codes = [c.post("/api/login", json={"email": "a@example.com", "password": "wrong"}).status_code for _ in range(10)]
+    assert codes[0] == 401 and codes[-1] == 429
+
+def test_logout_ends_session(app):
+    c = signup(app); tok = c.cookies["__Host-bs_session"]
+    assert c.post("/api/logout", json={}).status_code == 200
+    assert client(app).get("/api/me", headers={"cookie": f"__Host-bs_session={tok}"}).status_code == 401
+
+def test_internal_targets_refused(app):
+    c = signup(app)
+    for u in ["http://localhost", "http://127.0.0.1", "http://169.254.169.254/latest", "http://[::1]/", "http://x.internal",
+              "file:///etc/passwd", "https://demo.example.com:8443"]:
+        assert add(c, u).status_code == 422, u
+    assert c.post("/api/targets", json={"url": "demo.example.com", "authorized": False}).status_code == 422
+
+def test_unverified_target_cannot_be_scanned(app):
+    c = signup(app); fakesite.Handler.token_line = "wrong"
+    t = add(c).json()
+    assert c.post("/api/scans", json={"target_id": t["id"]}).status_code == 403
+    assert c.post(f"/api/targets/{t['id']}/verify", json={}).status_code == 409
+
+def test_full_flow_and_isolation(app):
+    c = signup(app); t = add(c).json()
+    fakesite.Handler.token_line = t["proof"]
+    assert c.post(f"/api/targets/{t['id']}/verify", json={}).json()["method"] == "file"
+    sid = c.post("/api/scans", json={"target_id": t["id"]}).json()["id"]
+    for _ in range(100):
+        s = c.get(f"/api/scans/{sid}").json()
+        if s["status"] in ("completed", "failed"): break
+        time.sleep(0.2)
+    assert s["status"] == "completed", s
+    assert s["result"]["summary"]["counts"]["Critical"] == 1
+    pdf = c.get(f"/api/scans/{sid}/report.pdf")
+    text = "".join(p.extract_text() for p in PdfReader(io.BytesIO(pdf.content)).pages)
+    assert "BLACK SIGNAL" in text and "Environment file publicly readable" in text and "topsecretvalue" not in text
+    assert c.get(f"/api/scans/{sid}/findings/0/explain").json()["source"] == "built-in"
+    assert c.get("/api/scans").json()[0]["summary"]["score"] < 50
+    other = signup(app, "b@example.com")
+    for p in [f"/api/scans/{sid}", f"/api/scans/{sid}/report.pdf", f"/api/scans/{sid}/findings/0/explain"]:
+        assert other.get(p).status_code == 404
+    assert other.post(f"/api/targets/{t['id']}/verify", json={}).status_code == 404
+    assert other.post("/api/scans", json={"target_id": t["id"]}).status_code == 404
+    assert other.delete(f"/api/targets/{t['id']}", headers={"content-type": "application/json"}).status_code == 404
+    # ownership proof removed -> no further scans
+    fakesite.Handler.token_line = "gone"
+    assert c.post("/api/scans", json={"target_id": t["id"]}).status_code == 403
+    actions = {r["action"] for r in app.state.db.all("SELECT action FROM audit_log")}
+    assert {"register", "target_verified", "scan_started", "report_downloaded"} <= actions
+
+def test_registration_can_be_closed(make_app):
+    a = make_app(allow_registration=False)
+    assert client(a).post("/api/register", json={"email": "a@example.com", "password": "correct horse battery"}).status_code == 403

@@ -1,0 +1,39 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: blacksignal
+      POSTGRES_DB: blacksignal
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
+    volumes: [dbdata:/var/lib/postgresql/data]
+    healthcheck: {test: ["CMD-SHELL", "pg_isready -U blacksignal"], interval: 5s, retries: 12}
+    networks: [internal]
+    restart: unless-stopped
+  app:
+    build: .
+    environment:
+      DATABASE_URL: postgresql://blacksignal:${POSTGRES_PASSWORD}@db:5432/blacksignal
+      PUBLIC_ORIGIN: https://${DOMAIN:?set in .env}
+      TRUSTED_PROXY_HOPS: "1"
+      ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-true}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    depends_on: {db: {condition: service_healthy}}
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    pids_limit: 200
+    networks: [internal, web]
+    restart: unless-stopped
+  caddy:
+    image: caddy:2-alpine
+    command: caddy reverse-proxy --from ${DOMAIN} --to app:8000
+    ports: ["80:80", "443:443"]
+    volumes: [caddy_data:/data]
+    networks: [web]
+    restart: unless-stopped
+volumes: {dbdata: {}, caddy_data: {}}
+networks:
+  internal: {internal: true}
+  web: {}

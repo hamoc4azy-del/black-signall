@@ -1,0 +1,31 @@
+name: ci
+on: [push, pull_request]
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env: {POSTGRES_USER: bs, POSTGRES_DB: bs_test, POSTGRES_HOST_AUTH_METHOD: trust}
+        ports: ["55432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.13"}
+      - run: pip install -r backend/requirements-dev.txt pypdf pip-audit bandit
+      - run: cd backend && python -m pytest -q
+      - run: pip-audit -r backend/requirements.txt
+      - run: bandit -r backend/app backend/scanner -ll
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 22}
+      - run: cd frontend && npm install && npm test && npm audit --audit-level=high
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build .

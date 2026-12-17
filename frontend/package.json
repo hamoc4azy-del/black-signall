@@ -1,0 +1,6 @@
+{
+  "name": "black-signal-frontend", "private": true, "type": "module",
+  "scripts": { "build": "node build.mjs", "test": "esbuild tests/ui.test.tsx --bundle --platform=node --format=cjs --outfile=.test/ui.cjs && node --test .test/ui.cjs" },
+  "dependencies": { "react": "19.2.8", "react-dom": "19.2.8" },
+  "devDependencies": { "esbuild": "0.28.2", "typescript": "6.0.3", "@types/react": "^19", "@types/react-dom": "^19" }
+}

@@ -1,1 +1,56 @@
-# black-signall
+# BLACK SIGNAL — VULN SCOPE
+Discover. Analyze. Secure.
+
+Passive vulnerability assessment for websites you own or are authorized to test.
+
+## Layout
+- `backend/scanner/` scan engine; `modules/` holds one independent file per check group
+- `backend/app/` API, auth, PostgreSQL access, PDF reports, built frontend (`static/`)
+- `frontend/` React + TypeScript source (`npm run build` writes into `backend/app/static`)
+
+## Deploy on Render (public HTTPS URL)
+1. Put this folder's contents in a GitHub repository.
+2. In Render: New > Blueprint > choose the repository. It creates the web service and database together.
+3. The free database expires after 30 days. Upgrade it in the dashboard to keep your data.
+4. When live, open `/healthz` (expect `{"status":"ok"}`), register, then set `ALLOW_REGISTRATION=false`.
+5. Check the `audit_log.ip` column shows your real address. If it shows a proxy address, raise `TRUSTED_PROXY_HOPS`.
+
+Free web services sleep when idle, so the first request after a pause is slow. A paid instance avoids that.
+
+## Deploy on your own server (Docker Compose, automatic HTTPS)
+Point a domain at the server, `cp .env.example .env`, fill it in (long random database password,
+letters and digits only), then `docker compose up -d --build`.
+
+## Test locally
+`pip install -r backend/requirements-dev.txt`, provide PostgreSQL at `TEST_DATABASE_URL`,
+then `cd backend && python -m pytest`. Frontend: `cd frontend && npm install && npm test`.
+Tests drop and recreate tables: never point them at a real database.
+
+## Security test results (development sandbox)
+- 63 backend tests and 5 frontend tests passed, against PostgreSQL 16.
+- Browser run of register, verify, scan, report, PDF download, sign-out passed (desktop and 390px).
+- The app scanned itself over TLS: no header, cookie, CORS or exposed-file findings. Remaining findings
+  came from the test setup (short-lived test certificate, stub DNS) plus no `security.txt`.
+- Hostile requests (traversal, anonymous access, forged cookie, cross-origin, SQL injection, oversize) refused.
+- Fixed during review: TLS handshake had no hard time limit; control characters or many cookies from a
+  scanned site could break a scan.
+- mypy reports 3 type-annotation errors (not fixed).
+
+## Not verified
+- Docker build, Compose, Render blueprint and CI workflow have never been run.
+- `pip-audit`, `npm audit` and `bandit` were not run (not installed). CI is set up to run them.
+- TypeScript type check not run (React type packages unavailable); esbuild only strips types.
+- The DNS client was tested on crafted replies, not a live resolver. Legacy-TLS detection has no positive test.
+- AI explanations were never called against the live API.
+
+## Known limitations
+- Uses Starlette (FastAPI's foundation) instead of FastAPI, and a small libpq wrapper instead of a
+  database library, because those packages could not be installed where this was built.
+- Passive checks only: home page and a few fixed paths; no crawling, login or injection testing.
+  OWASP Top 10 coverage is partial: nothing tests injection (A05) or insecure design (A06).
+- Domain verification proves control of DNS or web content, not ownership of the server behind it.
+- No email verification, password reset or MFA. Registration reveals whether an email is taken.
+- Repeated wrong passwords can temporarily lock a known account.
+- Rate limits and scan queue live in memory: run one instance. The queue has no global cap.
+- SSRF protection is in the application; add an egress firewall for a second layer.
+- No database migration tool; `schema.sql` only creates missing tables.

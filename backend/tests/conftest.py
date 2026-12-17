@@ -1,0 +1,34 @@
+import os, pytest
+from starlette.testclient import TestClient
+from app.config import Config
+from app.db import Database
+from app.main import create_app
+from tests import fakesite
+
+DB_URL = os.environ.get("TEST_DATABASE_URL", "postgresql://bs@127.0.0.1:55432/bs_test")
+ORIGIN = "https://blacksignal.test"
+
+@pytest.fixture
+def make_app():
+    d = Database(DB_URL, 1)
+    d.all("DROP TABLE IF EXISTS audit_log, scans, targets, sessions, users CASCADE"); d.close()
+    factory = fakesite.start()
+    apps = []
+    def make(**over):
+        app = create_app(Config(DB_URL, True, ORIGIN, **over), fetcher_factory=factory, dns_query=fakesite.dns_query)
+        apps.append(app); return app
+    yield make
+    for a in apps:
+        a.state.pool.shutdown(wait=True); a.state.db.close()
+
+@pytest.fixture
+def app(make_app): return make_app()
+
+def client(app): return TestClient(app, base_url=ORIGIN, headers={"origin": ORIGIN})
+
+def signup(app, email="a@example.com"):
+    c = client(app)
+    r = c.post("/api/register", json={"email": email, "password": "correct horse battery"})
+    assert r.status_code == 200, r.text
+    c.headers["x-csrf-token"] = r.json()["csrf"]
+    return c

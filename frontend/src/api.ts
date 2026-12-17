@@ -1,0 +1,23 @@
+export type Severity = 'Critical' | 'High' | 'Medium' | 'Low' | 'Informational';
+export interface Finding { id: string; module: string; name: string; severity: Severity; confidence: 'confirmed' | 'potential';
+  owasp: string; evidence: string; impact: string; why: string; steps: string[]; example: string; verification: string; }
+export interface Summary { counts: Record<Severity, number>; score: number; confirmed: number; potential: number; }
+export interface Scan { id: number; host: string; status: 'queued' | 'running' | 'completed' | 'failed'; progress: number;
+  stage: string; error: string | null; created_at: string; summary?: Summary;
+  result?: { findings: Finding[]; summary: Summary; notes: string[]; modules_completed: string[]; tls: Record<string, string | number> } | null; }
+export interface Target { id: number; host: string; verified: boolean; method: string | null; txt_name: string; proof: string; file_url: string; }
+export interface User { email: string; csrf: string; }
+
+let csrf = '';
+export const setCsrf = (t: string) => { csrf = t; };
+
+export async function api<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
+  const res = await fetch('/api' + path, {
+    method, credentials: 'same-origin',
+    headers: method === 'GET' ? {} : { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+    body: method === 'GET' ? undefined : JSON.stringify(body ?? {}),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(data.error || `Request failed (${res.status})`), { status: res.status });
+  return data as T;
+}

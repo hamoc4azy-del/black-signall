@@ -1,0 +1,310 @@
+import json, logging, re, secrets
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from starlette.applications import Starlette
+from starlette.concurrency import run_in_threadpool
+from starlette.responses import FileResponse, JSONResponse, Response
+from starlette.routing import Mount, Route
+from starlette.staticfiles import StaticFiles
+
+from scanner import dnsclient
+from scanner.engine import run_scan, ScanFailed
+from scanner.net import SafeFetcher, BlockedTarget, FetchError, normalize_host
+from . import authorization, security
+from .config import Config
+from .db import Database, UniqueViolation
+from .explain import explain
+from .report import build_pdf
+
+log = logging.getLogger("blacksignal")
+HERE = Path(__file__).parent
+MAX_BODY = 8192
+
+class Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+class Credentials(Strict):
+    email: str = Field(max_length=254)
+    password: str = Field(min_length=1, max_length=128)
+class NewTarget(Strict):
+    url: str = Field(min_length=3, max_length=300)
+    authorized: bool
+class NewScan(Strict):
+    target_id: int = Field(gt=0)
+
+class ApiError(Exception):
+    def __init__(self, status, msg): self.status, self.msg = status, msg
+
+def host_from_input(value):
+    v = value.strip()
+    try:
+        p = urlsplit(v if "://" in v else "https://" + v)
+        if p.scheme not in ("http", "https") or p.username or p.password or p.port not in (None, 80, 443):
+            raise BlockedTarget("Only http(s) URLs on ports 80/443 are accepted")
+        return normalize_host(p.hostname or "")
+    except ValueError:
+        raise BlockedTarget("Invalid URL")
+
+def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_query=dnsclient.query):
+    cfg = cfg or Config.from_env()
+    db = Database(cfg.database_url)
+    db.migrate(HERE / "schema.sql")
+    db.all("UPDATE scans SET status='failed', error='Interrupted by a server restart', finished_at=now() WHERE status IN ('queued','running')")
+    limiter, pool = security.RateLimiter(), ThreadPoolExecutor(max_workers=2)
+    cookie = "__Host-bs_session" if cfg.production else "bs_session"
+
+    def client_ip(req):
+        if cfg.proxy_hops:
+            xff = [x.strip() for x in req.headers.get("x-forwarded-for", "").split(",") if x.strip()]
+            if len(xff) >= cfg.proxy_hops: return xff[-cfg.proxy_hops][:60]
+        return req.client.host if req.client else "unknown"
+
+    def audit(req, user_id, action, detail=""):
+        db.all("INSERT INTO audit_log (user_id, ip, action, detail) VALUES ($1,$2,$3,$4)", user_id, client_ip(req), action, detail[:300])
+
+    def limit(key, n, window):
+        if not limiter.allow(key, n, window): raise ApiError(429, "Too many requests. Try again later.")
+
+    def session_for(req):
+        tok = req.cookies.get(cookie)
+        if not tok or "\0" in tok or len(tok) > 100: return None
+        return db.one("""UPDATE sessions s SET last_seen=now() FROM users u WHERE s.token_hash=$1 AND u.id=s.user_id
+            AND s.last_seen > now() - interval '2 hours' AND s.created_at > now() - interval '24 hours'
+            RETURNING s.user_id, s.csrf, s.token_hash, u.email""", security.token_hash(tok))
+
+    def api(model=None, auth=True):
+        """Common gate: rate limit, origin + content type, session, CSRF, validation."""
+        def wrap(fn):
+            async def endpoint(req):
+                try:
+                    unsafe = req.method not in ("GET", "HEAD")
+                    raw = b""
+                    if unsafe:
+                        async for chunk in req.stream():
+                            raw += chunk
+                            if len(raw) > MAX_BODY: raise ApiError(413, "Request too large")
+                    def work():
+                        limit(f"ip:{client_ip(req)}", 240, 60)
+                        if unsafe:
+                            origin = req.headers.get("origin")
+                            if cfg.public_origin and origin != cfg.public_origin: raise ApiError(403, "Origin not allowed")
+                            if req.headers.get("content-type", "").split(";")[0].strip() != "application/json":
+                                raise ApiError(415, "JSON required")
+                        user = session_for(req) if auth else None
+                        if auth:
+                            if not user: raise ApiError(401, "Sign in required")
+                            if unsafe and not secrets.compare_digest(req.headers.get("x-csrf-token", "").encode(), user["csrf"].encode()):
+                                raise ApiError(403, "CSRF token missing or invalid")
+                        data = None
+                        if model:
+                            try: data = model.model_validate_json(raw)
+                            except ValidationError: raise ApiError(422, "Invalid input")
+                        return fn(req, user, data)
+                    out = await run_in_threadpool(work)
+                    return out if isinstance(out, Response) else JSONResponse(out)
+                except ApiError as e:
+                    return JSONResponse({"error": e.msg}, e.status)
+                except Exception:
+                    log.exception("unhandled error")
+                    return JSONResponse({"error": "Internal error"}, 500)
+            return endpoint
+        return wrap
+
+    def pid(req):
+        v = req.path_params["id"]
+        if v > 2**62: raise ApiError(404, "Not found")
+        return v
+
+    def start_session(req, user_id, email):
+        tok, csrf = security.new_token(), security.new_token()
+        db.all("DELETE FROM sessions WHERE last_seen < now() - interval '2 hours'")
+        db.all("INSERT INTO sessions (token_hash, user_id, csrf) VALUES ($1,$2,$3)", security.token_hash(tok), user_id, csrf)
+        resp = JSONResponse({"email": email, "csrf": csrf})
+        resp.set_cookie(cookie, tok, max_age=86400, httponly=True, secure=cfg.production, samesite="strict", path="/")
+        return resp
+
+    @api(Credentials, auth=False)
+    def register(req, _, d):
+        if not cfg.allow_registration: raise ApiError(403, "Registration is closed")
+        limit(f"reg:{client_ip(req)}", 5, 3600)
+        email = d.email.strip().lower()
+        if not re.fullmatch(r"[^@\s\x00-\x1f]+@[^@\s\x00-\x1f]+\.[a-z]{2,}", email): raise ApiError(422, "Enter a valid email")
+        if len(d.password) < 12: raise ApiError(422, "Password must be at least 12 characters")
+        try:
+            u = db.one("INSERT INTO users (email, password_hash) VALUES ($1,$2) RETURNING id", email, security.hash_password(d.password))
+        except UniqueViolation:
+            raise ApiError(409, "Could not create that account")
+        audit(req, u["id"], "register")
+        return start_session(req, u["id"], email)
+
+    @api(Credentials, auth=False)
+    def login(req, _, d):
+        email = d.email.strip().lower()
+        if "\0" in email: raise ApiError(422, "Invalid input")
+        limit(f"login-ip:{client_ip(req)}", 20, 900)
+        limit(f"login-acct:{email}", 8, 900)
+        u = db.one("SELECT id, password_hash FROM users WHERE email=$1", email)
+        if not security.verify_password(d.password, u["password_hash"] if u else None):
+            audit(req, u["id"] if u else None, "login_failed")
+            raise ApiError(401, "Wrong email or password")
+        audit(req, u["id"], "login")
+        return start_session(req, u["id"], email)
+
+    @api()
+    def logout(req, user, _):
+        db.all("DELETE FROM sessions WHERE token_hash=$1", user["token_hash"])
+        audit(req, user["user_id"], "logout")
+        resp = JSONResponse({"ok": True}); resp.delete_cookie(cookie, path="/", secure=cfg.production, httponly=True, samesite="strict")
+        return resp
+
+    @api()
+    def me(req, user, _): return {"email": user["email"], "csrf": user["csrf"]}
+
+    def target_view(t):
+        return {"id": t["id"], "host": t["host"], "verified": bool(t["verified_at"]), "method": t["method"],
+                "txt_name": f"_blacksignal.{t['host']}", "proof": authorization.proof(t["token"]),
+                "file_url": f"https://{t['host']}/.well-known/black-signal.txt"}
+
+    @api()
+    def list_targets(req, user, _):
+        return [target_view(t) for t in db.all("SELECT * FROM targets WHERE user_id=$1 ORDER BY id DESC", user["user_id"])]
+
+    @api(NewTarget)
+    def add_target(req, user, d):
+        if not d.authorized: raise ApiError(422, "Confirm that you own this site or are authorized to test it")
+        try: host = host_from_input(d.url)
+        except BlockedTarget as e: raise ApiError(422, str(e))
+        limit(f"target:{user['user_id']}", 20, 3600)
+        if db.one("SELECT count(*) AS n FROM targets WHERE user_id=$1", user["user_id"])["n"] >= 20:
+            raise ApiError(409, "Target limit reached")
+        try:
+            t = db.one("INSERT INTO targets (user_id, host, token) VALUES ($1,$2,$3) RETURNING *", user["user_id"], host, secrets.token_hex(20))
+        except UniqueViolation:
+            raise ApiError(409, "Target already added")
+        audit(req, user["user_id"], "target_added", host)
+        return target_view(t)
+
+    def own_target(user, tid):
+        t = db.one("SELECT * FROM targets WHERE id=$1 AND user_id=$2", tid, user["user_id"])
+        if not t: raise ApiError(404, "Not found")
+        return t
+
+    def owns(t): return authorization.check_ownership(t["host"], t["token"], dns_query, fetcher_factory)
+
+    @api()
+    def verify_target(req, user, _):
+        t = own_target(user, pid(req))
+        limit(f"verify:{user['user_id']}", 20, 600)
+        method = owns(t)
+        audit(req, user["user_id"], "target_verified" if method else "target_verify_failed", t["host"])
+        if not method: raise ApiError(409, "Proof not found yet. DNS changes can take a while.")
+        return target_view(db.one("UPDATE targets SET verified_at=now(), method=$1 WHERE id=$2 RETURNING *", method, t["id"]))
+
+    @api()
+    def delete_target(req, user, _):
+        t = own_target(user, pid(req))
+        db.all("DELETE FROM targets WHERE id=$1", t["id"]); audit(req, user["user_id"], "target_deleted", t["host"])
+        return {"ok": True}
+
+    def execute_scan(scan_id, host):
+        try:
+            db.all("UPDATE scans SET status='running' WHERE id=$1", scan_id)
+            def progress(pct, stage): db.all("UPDATE scans SET progress=$1, stage=$2 WHERE id=$3", pct, stage, scan_id)
+            res = run_scan(host, progress, fetcher=fetcher_factory(host, max_requests=30, deadline_s=90), dns_query=dns_query)
+            db.all("UPDATE scans SET status='completed', progress=100, result=$1, finished_at=now() WHERE id=$2", res, scan_id)
+        except Exception as e:
+            if not isinstance(e, (ScanFailed, BlockedTarget, FetchError)): log.exception("scan %s failed", scan_id)
+            msg = str(e) if isinstance(e, (ScanFailed, BlockedTarget, FetchError)) else "Unexpected scanner error"
+            db.all("UPDATE scans SET status='failed', error=$1, finished_at=now() WHERE id=$2", msg, scan_id)
+
+    @api(NewScan)
+    def create_scan(req, user, d):
+        t = own_target(user, d.target_id)
+        if not t["verified_at"]: raise ApiError(403, "Verify ownership before scanning")
+        limit(f"scan:{user['user_id']}", 10, 3600)
+        limit(f"scan-host:{t['host']}", 6, 3600)
+        if not owns(t):  # re-checked every time: control of a domain can change
+            db.all("UPDATE targets SET verified_at=NULL, method=NULL WHERE id=$1", t["id"])
+            raise ApiError(403, "Ownership proof is no longer present. Verify again.")
+        try:
+            s = db.one("INSERT INTO scans (user_id, host, status) VALUES ($1,$2,'queued') RETURNING id", user["user_id"], t["host"])
+        except UniqueViolation:
+            raise ApiError(409, "You already have a scan running")
+        audit(req, user["user_id"], "scan_started", t["host"])
+        pool.submit(execute_scan, s["id"], t["host"])
+        return {"id": s["id"]}
+
+    @api()
+    def list_scans(req, user, _):
+        return db.all("""SELECT id, host, status, progress, stage, error, created_at, result->'summary' AS summary
+            FROM scans WHERE user_id=$1 ORDER BY id DESC LIMIT 100""", user["user_id"])
+
+    def own_scan(user, sid):
+        s = db.one("SELECT id, host, status, progress, stage, error, created_at, result FROM scans WHERE id=$1 AND user_id=$2", sid, user["user_id"])
+        if not s: raise ApiError(404, "Not found")
+        return s
+
+    @api()
+    def get_scan(req, user, _): return own_scan(user, pid(req))
+
+    @api()
+    def scan_pdf(req, user, _):
+        limit(f"pdf:{user['user_id']}", 30, 600)
+        s = own_scan(user, pid(req))
+        if s["status"] != "completed": raise ApiError(409, "Scan is not complete")
+        audit(req, user["user_id"], "report_downloaded", s["host"])
+        return Response(build_pdf(s), media_type="application/pdf",
+                        headers={"Content-Disposition": f'attachment; filename="blacksignal-report-{s["id"]}.pdf"'})
+
+    @api()
+    def explain_finding(req, user, _):
+        s = own_scan(user, pid(req)); i = req.path_params["index"]
+        findings = (s["result"] or {}).get("findings", [])
+        if i >= len(findings): raise ApiError(404, "Not found")
+        limit(f"ai:{user['user_id']}", 40, 3600)
+        return explain(findings[i], cfg)
+
+    async def health(req):
+        try:
+            await run_in_threadpool(db.one, "SELECT 1 AS ok")
+            return JSONResponse({"status": "ok"})
+        except Exception:
+            return JSONResponse({"status": "unavailable"}, 503)
+
+    static = HERE / "static"
+    async def index(req): return FileResponse(static / "index.html")
+
+    routes = [
+        Route("/healthz", health),
+        Route("/api/register", register, methods=["POST"]), Route("/api/login", login, methods=["POST"]),
+        Route("/api/logout", logout, methods=["POST"]), Route("/api/me", me),
+        Route("/api/targets", list_targets), Route("/api/targets", add_target, methods=["POST"]),
+        Route("/api/targets/{id:int}/verify", verify_target, methods=["POST"]),
+        Route("/api/targets/{id:int}", delete_target, methods=["DELETE"]),
+        Route("/api/scans", list_scans), Route("/api/scans", create_scan, methods=["POST"]),
+        Route("/api/scans/{id:int}", get_scan), Route("/api/scans/{id:int}/report.pdf", scan_pdf),
+        Route("/api/scans/{id:int}/findings/{index:int}/explain", explain_finding),
+        Route("/", index), Mount("/static", StaticFiles(directory=static, check_dir=False))]
+
+    app = Starlette(routes=routes)
+    app.state.db, app.state.pool = db, pool
+
+    headers = {"Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+               "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer",
+               "Permissions-Policy": "camera=(), microphone=(), geolocation=()", "Cross-Origin-Opener-Policy": "same-origin",
+               "Cross-Origin-Resource-Policy": "same-origin"}
+    if cfg.production: headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+
+    async def secured(scope, receive, send):
+        async def _send(m):
+            if m["type"] == "http.response.start":
+                h = list(m.get("headers", []))
+                h += [(k.lower().encode(), v.encode()) for k, v in headers.items()]
+                if scope["path"].startswith("/api/"): h.append((b"cache-control", b"no-store"))
+                m = {**m, "headers": h}
+            await send(m)
+        await app(scope, receive, _send if scope["type"] == "http" else send)
+    secured.state = app.state
+    return secured
