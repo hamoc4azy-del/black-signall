@@ -92,3 +92,21 @@ def test_full_flow_and_isolation(app):
 def test_registration_can_be_closed(make_app):
     a = make_app(allow_registration=False)
     assert client(a).post("/api/register", json={"email": "a@example.com", "password": "correct horse battery"}).status_code == 403
+
+def test_inline_scan_finishes_within_the_request(make_app):
+    a = make_app(inline_scans=True)
+    c = signup(a); t = add(c).json()
+    fakesite.Handler.token_line = t["proof"]
+    assert c.post(f"/api/targets/{t['id']}/verify", json={}).status_code == 200
+    sid = c.post("/api/scans", json={"target_id": t["id"]}).json()["id"]
+    assert c.get(f"/api/scans/{sid}").json()["status"] == "completed"
+
+def test_vercel_environment_settings(monkeypatch):
+    from app.config import Config
+    for k in ("PUBLIC_ORIGIN", "RENDER_EXTERNAL_URL", "APP_ENV", "TRUSTED_PROXY_HOPS"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("DATABASE_URL", "postgresql://x")
+    monkeypatch.setenv("VERCEL", "1")
+    monkeypatch.setenv("VERCEL_PROJECT_PRODUCTION_URL", "demo.vercel.app")
+    cfg = Config.from_env()
+    assert cfg.public_origin == "https://demo.vercel.app" and cfg.proxy_hops == 1 and cfg.inline_scans

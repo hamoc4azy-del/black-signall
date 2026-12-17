@@ -80,9 +80,11 @@ function Targets() {
   const { data, err, load } = useData<Target[]>('/targets');
   const [url, setUrl] = useState(''); const [ok, setOk] = useState(false);
   const [error, setError] = useState(''); const [busy, setBusy] = useState(false);
+  const [scanning, setScanning] = useState('');
   const run = async (fn: () => Promise<unknown>) => { setBusy(true); setError(''); try { await fn(); } catch (e) { setError(msg(e)); } finally { setBusy(false); load(); } };
   return (<>
     <h1>Targets</h1>
+    {scanning && <div className="scanning" role="status"><div className="radar" aria-hidden="true" /><p>Scanning {scanning}. This can take up to two minutes.</p></div>}
     <form className="card" onSubmit={(e) => { e.preventDefault(); run(async () => { await api('/targets', 'POST', { url, authorized: ok }); setUrl(''); setOk(false); }); }}>
       <label>Website address<input required placeholder="https://your-site.com" value={url} onChange={(e) => setUrl(e.target.value)} /></label>
       <label className="check"><input type="checkbox" checked={ok} onChange={(e) => setOk(e.target.checked)} />I own this site or have explicit written authorization to test it.</label>
@@ -99,7 +101,7 @@ function Targets() {
         </>}
         <div className="actions">
           {t.verified
-            ? <button disabled={busy} onClick={() => run(async () => { const r = await api<{ id: number }>('/scans', 'POST', { target_id: t.id }); location.hash = `scan/${r.id}`; })}>Start scan</button>
+            ? <button disabled={busy} onClick={() => run(async () => { setScanning(t.host); try { const r = await api<{ id: number }>('/scans', 'POST', { target_id: t.id }); location.hash = `scan/${r.id}`; } finally { setScanning(''); } })}>Start scan</button>
             : <button disabled={busy} onClick={() => run(() => api(`/targets/${t.id}/verify`, 'POST'))}>Verify</button>}
           <button className="ghost" disabled={busy} onClick={() => confirm(`Remove ${t.host}?`) && run(() => api(`/targets/${t.id}`, 'DELETE'))}>Remove</button>
         </div>

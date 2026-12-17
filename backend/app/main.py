@@ -51,7 +51,10 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
     cfg = cfg or Config.from_env()
     db = Database(cfg.database_url)
     db.migrate(HERE / "schema.sql")
-    db.all("UPDATE scans SET status='failed', error='Interrupted by a server restart', finished_at=now() WHERE status IN ('queued','running')")
+    def expire_stale_scans():  # other instances may be scanning, so only expire old ones
+        db.all("""UPDATE scans SET status='failed', error='Interrupted before completion', finished_at=now()
+            WHERE status IN ('queued','running') AND created_at < now() - interval '6 minutes'""")
+    expire_stale_scans()
     limiter, pool = security.RateLimiter(), ThreadPoolExecutor(max_workers=2)
     cookie = "__Host-bs_session" if cfg.production else "bs_session"
 
@@ -228,12 +231,16 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
         if not owns(t):  # re-checked every time: control of a domain can change
             db.all("UPDATE targets SET verified_at=NULL, method=NULL WHERE id=$1", t["id"])
             raise ApiError(403, "Ownership proof is no longer present. Verify again.")
+        expire_stale_scans()
         try:
             s = db.one("INSERT INTO scans (user_id, host, status) VALUES ($1,$2,'queued') RETURNING id", user["user_id"], t["host"])
         except UniqueViolation:
             raise ApiError(409, "You already have a scan running")
         audit(req, user["user_id"], "scan_started", t["host"])
-        pool.submit(execute_scan, s["id"], t["host"])
+        if cfg.inline_scans:
+            execute_scan(s["id"], t["host"])
+        else:
+            pool.submit(execute_scan, s["id"], t["host"])
         return {"id": s["id"]}
 
     @api()

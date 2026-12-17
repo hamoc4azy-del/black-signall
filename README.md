@@ -8,6 +8,16 @@ Passive vulnerability assessment for websites you own or are authorized to test.
 - `backend/app/` API, auth, PostgreSQL access, PDF reports, built frontend (`static/`)
 - `frontend/` React + TypeScript source (`npm run build` writes into `backend/app/static`)
 
+## Deploy on Vercel with Neon (free plans)
+1. vercel.com: sign up with GitHub (Hobby plan), then Add New > Project > import this repository > Deploy.
+   The first deployment fails until a database is attached.
+2. In the project: Storage > Create Database > Neon (free). It adds `DATABASE_URL` for you.
+3. Deployments > latest > Redeploy. Then open `/healthz`.
+4. Register, then add `ALLOW_REGISTRATION=false` in Settings > Environment Variables and redeploy.
+
+On Vercel a scan runs inside the request, so the page waits for it. Vercel's Hobby plan is for
+non-commercial use.
+
 ## Deploy on Render (public HTTPS URL)
 1. Put this folder's contents in a GitHub repository.
 2. In Render: New > Blueprint > choose the repository. It creates the web service and database together.
@@ -51,6 +61,6 @@ Tests drop and recreate tables: never point them at a real database.
 - Domain verification proves control of DNS or web content, not ownership of the server behind it.
 - No email verification, password reset or MFA. Registration reveals whether an email is taken.
 - Repeated wrong passwords can temporarily lock a known account.
-- Rate limits and scan queue live in memory: run one instance. The queue has no global cap.
+- Rate limits and the scan queue live in memory. On serverless hosting they apply per instance only.
 - SSRF protection is in the application; add an egress firewall for a second layer.
 - No database migration tool; `schema.sql` only creates missing tables.
