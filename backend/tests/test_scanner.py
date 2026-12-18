@@ -96,3 +96,22 @@ def test_slow_tls_handshake_is_cut_off():
         ssl._create_unverified_context().wrap_socket(a, server_hostname="x")
     stop(); b.close()
     assert time.monotonic() - start < 3
+
+def test_admin_panel_discovery_against_fakesite():
+    res = run_scan(fakesite.HOST, fetcher=fakesite.start()(fakesite.HOST), dns_query=fakesite.dns_query)
+    assert "Management interface discovery" in res["modules_completed"]
+    assert all(f["confidence"] == "potential" for f in res["findings"] if f["id"] == "panel_found")
+
+def test_panel_discovery_never_sends_credentials(monkeypatch):
+    from scanner.modules import panels
+    calls = []
+    class Ctx:
+        origin = "https://a.example.com"; errors = []
+        class fetcher:
+            @staticmethod
+            def request(url, **kw):
+                calls.append((url, kw))
+                from scanner.net import Response
+                return Response(url, 404, [], b"not found", "1.2.3.4")
+    panels.run(Ctx())
+    assert all(kw.get("method", "GET") == "GET" and "password" not in str(kw).lower() for _, kw in calls)

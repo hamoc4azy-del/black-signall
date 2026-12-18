@@ -112,6 +112,12 @@ CATALOG = {
    ["Move to quarantine or reject."], "v=DMARC1; p=reject", "dig +short TXT _dmarc.example.com"),
  "caa_missing": _e("No CAA record", "Informational", "A02", "Any public CA may issue certificates for the domain.", "CAA restricts issuers.",
    ["Add a CAA record for your CA."], "example.com. CAA 0 issue \"letsencrypt.org\"", "dig +short CAA example.com"),
- "dnssec_missing": _e("DNSSEC not detected", "Informational", "A02", "DNS answers are not cryptographically authenticated.", "No DS record was returned.",
+ "panel_found": _e("Possible management interface exposed", "Informational", "A01",
+   "An administrative or management interface may be reachable from the public internet, which widens what an attacker without credentials can see or attempt.",
+   "This is detected only by comparing the response to this site's own 404 behaviour; it is never confirmed by signing in, and a differing response does not by itself mean the interface is insecure.",
+   ["Confirm whether this interface is meant to be public.", "If not, restrict it to a VPN, allow-listed IPs, or an internal network.", "Make sure it uses a strong, unique password and, where supported, multi-factor authentication.", "Keep the underlying software patched."],
+   "# nginx example: restrict by IP\nlocation /admin { allow 10.0.0.0/8; deny all; }",
+   "Open the path yourself in a browser and judge whether it should be public.", "potential"),
+"dnssec_missing": _e("DNSSEC not detected", "Informational", "A02", "DNS answers are not cryptographically authenticated.", "No DS record was returned.",
    ["Enable DNSSEC at your DNS provider and registrar."], "Publish the DS record at the registrar.", "dig +short DS example.com", "potential"),
 }
