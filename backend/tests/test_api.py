@@ -110,3 +110,11 @@ def test_vercel_environment_settings(monkeypatch):
     monkeypatch.setenv("VERCEL_PROJECT_PRODUCTION_URL", "demo.vercel.app")
     cfg = Config.from_env()
     assert cfg.public_origin == "https://demo.vercel.app" and cfg.proxy_hops == 1 and cfg.inline_scans
+
+def test_ownership_file_only_serves_configured_value(app, monkeypatch):
+    c = client(app)
+    monkeypatch.delenv("OWNERSHIP_PROOF", raising=False)
+    assert c.get("/.well-known/black-signal.txt").status_code == 404
+    monkeypatch.setenv("OWNERSHIP_PROOF", "black-signal-verify=abc")
+    r = c.get("/.well-known/black-signal.txt")
+    assert r.status_code == 200 and r.text == "black-signal-verify=abc"

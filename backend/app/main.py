@@ -1,4 +1,4 @@
-import json, logging, re, secrets
+import json, logging, os, re, secrets
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -283,6 +283,10 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
     static = HERE / "static"
     async def index(req): return FileResponse(static / "index.html")
 
+    async def ownership_file(req):  # lets the operator prove control of this very site
+        proof = os.environ.get("OWNERSHIP_PROOF", "").strip()
+        return Response(proof, media_type="text/plain") if proof else Response("Not found", 404, media_type="text/plain")
+
     routes = [
         Route("/healthz", health),
         Route("/api/register", register, methods=["POST"]), Route("/api/login", login, methods=["POST"]),
@@ -293,6 +297,7 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
         Route("/api/scans", list_scans), Route("/api/scans", create_scan, methods=["POST"]),
         Route("/api/scans/{id:int}", get_scan), Route("/api/scans/{id:int}/report.pdf", scan_pdf),
         Route("/api/scans/{id:int}/findings/{index:int}/explain", explain_finding),
+        Route("/.well-known/black-signal.txt", ownership_file),
         Route("/", index), Mount("/static", StaticFiles(directory=static, check_dir=False))]
 
     app = Starlette(routes=routes)
