@@ -29,7 +29,7 @@ class Config:
             raise SystemExit("PUBLIC_ORIGIN must be an https:// URL in production")
         cfg = cls(e["DATABASE_URL"], prod, origin, e.get("ALLOW_REGISTRATION", "true") == "true",
                    int(e.get("TRUSTED_PROXY_HOPS", "1" if vercel else "0")), e.get("ANTHROPIC_API_KEY", ""),
-                   e.get("AI_MODEL", "claude-haiku-5-5"), vercel)
+                   e.get("AI_MODEL", "claude-haiku-5-5"), inline_scans=vercel)
         # Ads stay off unless ADS_ENABLED=true AND both ids are well-formed (they end up in HTML and CSP).
         email = e.get("CONTACT_EMAIL", "").strip()
         cfg.contact_email = email if re.fullmatch(r"[^@\s<>\"']+@[^@\s<>\"']+\.[A-Za-z]{2,}", email) else ""
