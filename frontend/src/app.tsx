@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { api, setCsrf, type Scan, type Severity, type Target, type User } from './api';
 import { ScoreRing, SeverityBars, SEVERITIES } from './charts';
 import { FindingCard } from './finding';
+import { AdSlot, Footer, Home, Page, PAGES, useSite } from './pages';
 
 const msg = (e: unknown) => (e as Error).message;
 const useRoute = () => {
@@ -144,10 +145,15 @@ function Report({ id }: { id: number }) {
 export function App() {
   const [user, setUser] = useState<User | null | undefined>(undefined);
   const route = useRoute();
+  const site = useSite();
   const signIn = (u: User) => { setCsrf(u.csrf); setUser(u); };
   useEffect(() => { api<User>('/me').then(signIn).catch(() => setUser(null)); }, []);
   if (user === undefined) return <p className="muted pad">Loading…</p>;
-  if (!user) return <Auth onUser={signIn} />;
+  if (!user) {
+    if (route === 'login') return <Auth onUser={signIn} />;
+    return (<div className="shell"><header><a href="#" className="nolink"><Brand /></a><nav><a href="#about">About</a><a href="#login">Sign in</a></nav></header>
+      <main>{PAGES.includes(route) ? <Page route={route} site={site} /> : <Home site={site} />}</main><Footer /></div>);
+  }
   const scanId = /^scan\/(\d+)$/.exec(route)?.[1];
   return (
     <div className="shell">
@@ -159,7 +165,8 @@ export function App() {
           <button className="link" onClick={() => api('/logout', 'POST').finally(() => { setUser(null); location.hash = ''; })}>Sign out</button>
         </nav>
       </header>
-      <main>{scanId ? <Report id={Number(scanId)} /> : route === 'targets' ? <Targets /> : <Dashboard />}</main>
+      <main>{scanId ? <Report id={Number(scanId)} /> : route === 'targets' ? <Targets /> : PAGES.includes(route) ? <Page route={route} site={site} /> : <><Dashboard /><AdSlot site={site} /></>}</main>
+      <Footer />
     </div>
   );
 }

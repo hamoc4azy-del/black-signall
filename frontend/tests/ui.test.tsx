@@ -29,3 +29,18 @@ test('api client sends CSRF token on writes and surfaces errors', async () => {
   await assert.rejects(api('/scans', 'POST', {}), /nope/);
   assert.equal((seen[0].headers as Record<string, string>)['X-CSRF-Token'], 'tok');
 });
+
+import { AdSlot, Contact, Home, Privacy } from '../src/pages';
+const off = { contact_email: '', adsense_client: '', adsense_slot: '' };
+test('ads render nothing until configured', () => {
+  assert.equal(html(<AdSlot site={off} />), '');
+  assert.ok(html(<AdSlot site={{ ...off, adsense_client: 'ca-pub-1234567890', adsense_slot: '123456' }} />).includes('Advertisement'));
+});
+test('contact page never invents an email', () => {
+  assert.ok(html(<Contact site={off} />).includes('has not been configured'));
+  assert.ok(html(<Contact site={{ ...off, contact_email: 'a@b.co' }} />).includes('mailto:a@b.co'));
+});
+test('privacy policy matches ad status; home has sign-in link', () => {
+  assert.ok(html(<Privacy site={off} />).includes('does not currently show advertising'));
+  assert.ok(html(<Home site={off} />).includes('#login'));
+});

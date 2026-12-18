@@ -41,3 +41,8 @@ rect.sev-Critical{fill:#ff2d3a}rect.sev-High{fill:var(--red)}rect.sev-Medium{fil
 @keyframes spin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){.radar{animation:none}}
 progress{width:min(420px,100%);height:10px;accent-color:var(--red)}
+.hero{padding:6vh 0 4vh}.hero h1{font-size:clamp(1.8rem,6vw,2.8rem);line-height:1.15;max-width:18em}.hero p{color:var(--muted);max-width:40em;font-size:1.05rem}
+.grid3{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px;margin:24px 0}.grid3 .card{margin:0}
+h2{font-size:1.15rem;margin:1.6em 0 .5em;color:var(--gold)}ul.plain,main ul,main ol{padding-left:1.2em}main p,main li{max-width:46em}
+.foot{display:flex;flex-wrap:wrap;gap:8px 20px;justify-content:center;padding:24px 16px;border-top:1px solid var(--line);color:var(--muted);font-size:.85rem}
+.nolink{text-decoration:none}.ad{margin:28px 0;min-height:100px;text-align:center}.ad small{display:block;color:var(--muted);font-size:.7rem;letter-spacing:.1em;text-transform:uppercase}.ad-unit{display:block;min-height:90px}

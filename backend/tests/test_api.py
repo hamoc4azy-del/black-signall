@@ -118,3 +118,27 @@ def test_ownership_file_only_serves_configured_value(app, monkeypatch):
     monkeypatch.setenv("OWNERSHIP_PROOF", "black-signal-verify=abc")
     r = c.get("/.well-known/black-signal.txt")
     assert r.status_code == 200 and r.text == "black-signal-verify=abc"
+
+def test_ads_off_by_default_and_no_placeholder_ads_txt(app):
+    c = client(app)
+    assert c.get("/ads.txt").status_code == 404
+    assert c.get("/api/config").json()["adsense_client"] == ""
+    assert "googlesyndication" not in c.get("/healthz").headers["content-security-policy"]
+
+def test_ads_only_with_valid_ids(monkeypatch):
+    from app.config import Config
+    monkeypatch.setenv("DATABASE_URL", "postgresql://x"); monkeypatch.setenv("PUBLIC_ORIGIN", "https://x.test")
+    monkeypatch.setenv("ADSENSE_CLIENT", "ca-pub-1234567890123456"); monkeypatch.setenv("ADSENSE_SLOT", "1234567890")
+    monkeypatch.delenv("ADS_ENABLED", raising=False)
+    assert Config.from_env().adsense_client == ""            # not enabled
+    monkeypatch.setenv("ADS_ENABLED", "true")
+    assert Config.from_env().adsense_client == "ca-pub-1234567890123456"
+    monkeypatch.setenv("ADSENSE_CLIENT", 'ca-pub-1"><script>')
+    assert Config.from_env().adsense_client == ""            # malformed ids rejected
+    monkeypatch.setenv("CONTACT_EMAIL", "not an email"); assert Config.from_env().contact_email == ""
+
+def test_ads_txt_and_csp_when_enabled(make_app):
+    a = make_app(adsense_client="ca-pub-1234567890123456", adsense_slot="1234567890")
+    c = client(a)
+    assert c.get("/ads.txt").text.startswith("google.com, pub-1234567890123456, DIRECT")
+    assert "pagead2.googlesyndication.com" in c.get("/healthz").headers["content-security-policy"]

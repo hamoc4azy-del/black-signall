@@ -21,3 +21,4 @@ export async function api<T>(path: string, method = 'GET', body?: unknown): Prom
   if (!res.ok) throw Object.assign(new Error(data.error || `Request failed (${res.status})`), { status: res.status });
   return data as T;
 }
+export interface SiteConfig { contact_email: string; adsense_client: string; adsense_slot: string; }

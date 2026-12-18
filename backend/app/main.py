@@ -281,6 +281,15 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
             return JSONResponse({"status": "unavailable"}, 503)
 
     static = HERE / "static"
+    @api(auth=False)
+    def site_config(req, _, __):
+        return {"contact_email": cfg.contact_email, "adsense_client": cfg.adsense_client, "adsense_slot": cfg.adsense_slot}
+
+    async def ads_txt(req):  # only published once ads are configured; never a placeholder id
+        if not cfg.adsense_client: return Response("Not found", 404, media_type="text/plain")
+        pub = cfg.adsense_client.replace("ca-", "", 1)
+        return Response(f"google.com, {pub}, DIRECT, f08c47fec0942fa0\n", media_type="text/plain")
+
     async def index(req): return FileResponse(static / "index.html")
 
     async def ownership_file(req):  # lets the operator prove control of this very site
@@ -298,12 +307,20 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
         Route("/api/scans/{id:int}", get_scan), Route("/api/scans/{id:int}/report.pdf", scan_pdf),
         Route("/api/scans/{id:int}/findings/{index:int}/explain", explain_finding),
         Route("/.well-known/black-signal.txt", ownership_file),
+        Route("/api/config", site_config), Route("/ads.txt", ads_txt),
         Route("/", index), Mount("/static", StaticFiles(directory=static, check_dir=False))]
 
     app = Starlette(routes=routes)
     app.state.db, app.state.pool = db, pool
 
-    headers = {"Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+    csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+    if cfg.adsense_client:  # widen only while approved ads are switched on
+        g = "https://pagead2.googlesyndication.com https://partner.googleadservices.com https://tpc.googlesyndication.com https://www.googletagservices.com"
+        csp = (f"default-src 'none'; script-src 'self' {g}; style-src 'self'; img-src 'self' data: https:; "
+               f"connect-src 'self' https://pagead2.googlesyndication.com https://*.g.doubleclick.net https://*.google.com; "
+               f"frame-src https://googleads.g.doubleclick.net https://tpc.googlesyndication.com https://*.safeframe.googlesyndication.com; "
+               f"frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+    headers = {"Content-Security-Policy": csp,
                "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer",
                "Permissions-Policy": "camera=(), microphone=(), geolocation=()", "Cross-Origin-Opener-Policy": "same-origin",
                "Cross-Origin-Resource-Policy": "same-origin"}
