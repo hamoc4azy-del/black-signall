@@ -12,6 +12,7 @@ export function FindingCard({ f, scanId, index }: { f: Finding; scanId: number; 
         <span className={'badge sev-' + f.severity}>{f.severity}</span>
         <span className="title">{f.name}</span>
         <span className={'tag ' + f.confidence}>{f.confidence === 'confirmed' ? t('find_confirmed') : t('find_potential')}</span>
+        {f.status === 'new' && <span className="tag potential">{t('find_new')}</span>}
       </summary>
       <div className="body">
         <p className="muted">OWASP {f.owasp}:2025</p>

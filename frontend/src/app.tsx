@@ -112,9 +112,26 @@ function Targets() {
           {tg.verified
             ? <button disabled={busy} onClick={() => run(async () => { setScanning(tg.host); try { const r = await api<{ id: number }>('/scans', 'POST', { target_id: tg.id }); location.hash = `scan/${r.id}`; } finally { setScanning(''); } })}>{t('tgt_start_scan')}</button>
             : <button disabled={busy} onClick={() => run(() => api(`/targets/${tg.id}/verify`, 'POST'))}>{t('tgt_verify')}</button>}
+          {tg.verified && <a className="ghost button" href={`#history/${tg.id}`}>{t('hist_title')}</a>}
           <button className="ghost" disabled={busy} onClick={() => confirm(`${t('tgt_remove_confirm')} ${tg.host}?`) && run(() => api(`/targets/${tg.id}`, 'DELETE'))}>{t('tgt_remove')}</button>
         </div>
       </section>))}
+  </>);
+}
+
+function History({ id }: { id: number }) {
+  const { t } = useLang();
+  const { data, err } = useData<import('./api').HistoryEntry[]>(`/targets/${id}/history`);
+  if (!data) return <p className={err ? 'error' : 'muted'}>{err || t('dash_loading')}</p>;
+  return (<>
+    <h1>{t('hist_title')}</h1>
+    {data.length === 0 && <p className="muted">{t('dash_none')}</p>}
+    <ul className="rows">{[...data].reverse().map((h) => (
+      <li key={h.id}><a href={`#scan/${h.id}`}>
+        <span className="title">{new Date(h.created_at).toLocaleString()}</span>
+        <span className="status">{h.status === 'completed' && h.summary ? `Score ${h.summary.score}` : h.status}</span>
+      </a></li>))}
+    </ul>
   </>);
 }
 
@@ -147,6 +164,11 @@ function Report({ id }: { id: number }) {
     </section>
     <p className="muted">{res.summary.confirmed} {t('rpt_summary_1')} {res.summary.potential} {t('rpt_summary_2')}</p>
     {res.notes.map((n) => <p className="note" key={n}>{n}</p>)}
+    {!!res.resolved?.length && (
+      <section className="card">
+        <h3>{t('rpt_resolved')}</h3>
+        <ul className="rows">{res.resolved!.map((f, i) => <li key={i}><span className="title">{'\u2713 ' + f.name}</span><span className="muted">{f.severity}</span></li>)}</ul>
+      </section>)}
     {res.findings.map((f, i) => (!pick || f.severity === pick) && <FindingCard key={i} f={f} scanId={scan.id} index={i} />)}
   </>);
 }
@@ -165,6 +187,7 @@ function AppInner() {
       <main>{PAGES.includes(route) ? <Page route={route} site={site} /> : <Home site={site} />}</main><Footer /></div>);
   }
   const scanId = /^scan\/(\d+)$/.exec(route)?.[1];
+  const historyId = /^history\/(\d+)$/.exec(route)?.[1];
   return (
     <div className="shell">
       <header>
@@ -176,7 +199,7 @@ function AppInner() {
           <LangToggle />
         </nav>
       </header>
-      <main>{scanId ? <Report id={Number(scanId)} /> : route === 'targets' ? <Targets /> : PAGES.includes(route) ? <Page route={route} site={site} /> : <><Dashboard /><AdSlot site={site} /></>}</main>
+      <main>{scanId ? <Report id={Number(scanId)} /> : historyId ? <History id={Number(historyId)} /> : route === 'targets' ? <Targets /> : PAGES.includes(route) ? <Page route={route} site={site} /> : <><Dashboard /><AdSlot site={site} /></>}</main>
       <Footer />
     </div>
   );

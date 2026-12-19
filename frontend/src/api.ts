@@ -1,11 +1,13 @@
 export type Severity = 'Critical' | 'High' | 'Medium' | 'Low' | 'Informational';
 export interface Finding { id: string; module: string; name: string; severity: Severity; confidence: 'confirmed' | 'potential';
-  owasp: string; evidence: string; impact: string; why: string; steps: string[]; example: string; verification: string; }
+  owasp: string; evidence: string; impact: string; why: string; steps: string[]; example: string; verification: string;
+  priority?: number; status?: 'new' | 'persisting'; }
 export interface Summary { counts: Record<Severity, number>; score: number; confirmed: number; potential: number; }
 export interface Scan { id: number; host: string; status: 'queued' | 'running' | 'completed' | 'failed'; progress: number;
   stage: string; error: string | null; created_at: string; summary?: Summary;
-  result?: { findings: Finding[]; summary: Summary; notes: string[]; modules_completed: string[]; tls: Record<string, string | number> } | null; }
+  result?: { findings: Finding[]; summary: Summary; notes: string[]; modules_completed: string[]; tls: Record<string, string | number>; resolved?: Finding[] } | null; }
 export interface Target { id: number; host: string; verified: boolean; method: string | null; txt_name: string; proof: string; file_url: string; meta_tag: string; }
+export interface HistoryEntry { id: number; status: string; created_at: string; finished_at: string | null; summary?: Summary | null; }
 export interface User { email: string; csrf: string; }
 
 let csrf = '';

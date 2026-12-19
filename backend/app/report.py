@@ -24,9 +24,14 @@ def build_pdf(scan):
              P("Scope and limits", "Heading2"),
              P("Passive, non-destructive checks of one host's home page and a few fixed paths. It does not log in, crawl, or attempt exploitation, so a clean report does not mean the site is secure.")]
     for n in res["notes"]: story.append(P(f"Note: {n}"))
+    if res.get("resolved"):
+        story.append(P("Resolved since the previous scan", "Heading2"))
+        for f in res["resolved"]:
+            story.append(P(f"\u2713 {f['name']} (was {f['severity']})"))
     for i, f in enumerate(res["findings"], 1):
+        since = {"new": " | New since last scan", "persisting": " | Still present since last scan"}.get(f.get("status"), "")
         story += [P(f"{i}. [{f['severity']}] {f['name']}", "Heading2"),
-                  P(f"Status: {'Confirmed' if f['confidence'] == 'confirmed' else 'Potential risk - verify manually'} | OWASP {f['owasp']}:2025 {OWASP[f['owasp']]}")]
+                  P(f"Status: {'Confirmed' if f['confidence'] == 'confirmed' else 'Potential risk - verify manually'} | OWASP {f['owasp']}:2025 {OWASP[f['owasp']]}{since}")]
         for label, key in (("Evidence", "evidence"), ("Potential impact", "impact"), ("Why it matters", "why")):
             story += [P(label, "Heading4"), P(f[key])]
         story += [P("Remediation", "Heading4")] + [P(f"{n}. {s}") for n, s in enumerate(f["steps"], 1)]

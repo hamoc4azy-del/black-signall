@@ -11,7 +11,7 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
 from scanner import dnsclient
-from scanner.engine import run_scan, ScanFailed
+from scanner.engine import run_scan, ScanFailed, diff_against
 from scanner.net import SafeFetcher, BlockedTarget, FetchError, normalize_host
 from . import authorization, security
 from .config import Config
@@ -212,11 +212,15 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
         db.all("DELETE FROM targets WHERE id=$1", t["id"]); audit(req, user["user_id"], "target_deleted", t["host"])
         return {"ok": True}
 
-    def execute_scan(scan_id, host):
+    def execute_scan(scan_id, host, user_id):
         try:
             db.all("UPDATE scans SET status='running' WHERE id=$1", scan_id)
             def progress(pct, stage): db.all("UPDATE scans SET progress=$1, stage=$2 WHERE id=$3", pct, stage, scan_id)
             res = run_scan(host, progress, fetcher=fetcher_factory(host, max_requests=30, deadline_s=90), dns_query=dns_query)
+            prev = db.one("""SELECT result FROM scans WHERE user_id=$1 AND host=$2 AND status='completed' AND id<>$3
+                              ORDER BY id DESC LIMIT 1""", user_id, host, scan_id)
+            if prev and prev["result"]:
+                res = diff_against(res, prev["result"])
             db.all("UPDATE scans SET status='completed', progress=100, result=$1, finished_at=now() WHERE id=$2", res, scan_id)
         except Exception as e:
             if not isinstance(e, (ScanFailed, BlockedTarget, FetchError)): log.exception("scan %s failed", scan_id)
@@ -239,10 +243,18 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
             raise ApiError(409, "You already have a scan running")
         audit(req, user["user_id"], "scan_started", t["host"])
         if cfg.inline_scans:
-            execute_scan(s["id"], t["host"])
+            execute_scan(s["id"], t["host"], user["user_id"])
         else:
-            pool.submit(execute_scan, s["id"], t["host"])
+            pool.submit(execute_scan, s["id"], t["host"], user["user_id"])
         return {"id": s["id"]}
+
+    @api()
+    def target_history(req, user, _):
+        t = own_target(user, pid(req))
+        rows = db.all("""SELECT id, status, created_at, finished_at, result->'summary' AS summary
+            FROM scans WHERE user_id=$1 AND host=$2 AND status IN ('completed','failed') ORDER BY id ASC""",
+            user["user_id"], t["host"])
+        return rows
 
     @api()
     def list_scans(req, user, _):
@@ -303,6 +315,7 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
         Route("/api/logout", logout, methods=["POST"]), Route("/api/me", me),
         Route("/api/targets", list_targets), Route("/api/targets", add_target, methods=["POST"]),
         Route("/api/targets/{id:int}/verify", verify_target, methods=["POST"]),
+        Route("/api/targets/{id:int}/history", target_history),
         Route("/api/targets/{id:int}", delete_target, methods=["DELETE"]),
         Route("/api/scans", list_scans), Route("/api/scans", create_scan, methods=["POST"]),
         Route("/api/scans/{id:int}", get_scan), Route("/api/scans/{id:int}/report.pdf", scan_pdf),

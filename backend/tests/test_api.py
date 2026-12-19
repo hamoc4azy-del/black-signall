@@ -111,6 +111,26 @@ def test_inline_scan_finishes_within_the_request(make_app):
     sid = c.post("/api/scans", json={"target_id": t["id"]}).json()["id"]
     assert c.get(f"/api/scans/{sid}").json()["status"] == "completed"
 
+def test_scan_diff_and_history(make_app):
+    a = make_app(inline_scans=True)
+    c = signup(a); t = add(c).json()
+    fakesite.Handler.token_line = t["proof"]
+    assert c.post(f"/api/targets/{t['id']}/verify", json={}).status_code == 200
+    sid1 = c.post("/api/scans", json={"target_id": t["id"]}).json()["id"]
+    res1 = c.get(f"/api/scans/{sid1}").json()["result"]
+    assert "resolved" not in res1 or res1.get("resolved") == []  # nothing to diff against yet
+    assert all("status" not in f for f in res1["findings"])
+    assert res1["findings"][0]["priority"] >= res1["findings"][-1]["priority"]  # sorted high to low
+    # fix the exposed .env (the fakesite handler always serves it, so instead we
+    # simulate "the issue is gone" by diffing a second real scan against the first)
+    sid2 = c.post("/api/scans", json={"target_id": t["id"]}).json()["id"]
+    res2 = c.get(f"/api/scans/{sid2}").json()["result"]
+    assert all(f["status"] == "persisting" for f in res2["findings"])  # nothing changed on the site
+    assert res2["resolved"] == []
+    hist = c.get(f"/api/targets/{t['id']}/history").json()
+    assert [h["id"] for h in hist] == [sid1, sid2]
+    assert all(h["status"] == "completed" and h["summary"] for h in hist)
+
 def test_vercel_environment_settings(monkeypatch):
     from app.config import Config
     for k in ("PUBLIC_ORIGIN", "RENDER_EXTERNAL_URL", "APP_ENV", "TRUSTED_PROXY_HOPS"):

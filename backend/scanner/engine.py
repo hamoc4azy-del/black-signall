@@ -1,6 +1,6 @@
 from dataclasses import dataclass, field
 from . import dnsclient
-from .models import finding, clean, SEVERITIES
+from .models import finding, clean, SEVERITIES, priority_score, diff_key
 from .modules import ALL
 from .net import SafeFetcher, FetchError
 
@@ -51,10 +51,26 @@ def run_scan(host, progress=lambda pct, label: None, fetcher=None, dns_query=dns
             done.append(label)
         except Exception as e:  # one failing module must not lose the others
             ctx.errors.append(f"{label} module failed: {type(e).__name__}")
-    findings.sort(key=lambda f: SEVERITIES.index(f.severity))
+    findings.sort(key=priority_score, reverse=True)
     progress(100, "Complete")
-    return {"findings": [f.to_dict() for f in findings], "summary": summarize(findings), "tls": ctx.tls_info,
+    out = [f.to_dict() for f in findings]
+    for f, d in zip(findings, out):
+        d["priority"] = priority_score(f)
+    return {"findings": out, "summary": summarize(findings), "tls": ctx.tls_info,
             "modules_completed": done, "notes": [clean(e, 300) for e in ctx.errors], "scanned_url": clean(ctx.page.url)}
+
+def diff_against(result, previous):
+    """Tag each current finding 'new' or 'persisting' against a prior scan's result,
+    and list findings that were present before but are gone now (resolved)."""
+    prev_findings = (previous or {}).get("findings") or []
+    prev_keys = {diff_key(f) for f in prev_findings}
+    cur_keys = set()
+    for f in result["findings"]:
+        k = diff_key(f)
+        cur_keys.add(k)
+        f["status"] = "persisting" if k in prev_keys else "new"
+    result["resolved"] = [f for f in prev_findings if diff_key(f) not in cur_keys]
+    return result
 
 def summarize(findings):
     counts = {s: sum(f.severity == s for f in findings) for s in SEVERITIES}

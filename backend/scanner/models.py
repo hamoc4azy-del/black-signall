@@ -20,3 +20,23 @@ def finding(key, module, evidence, severity=None, confidence=None, name=None) ->
     c = CATALOG[key]
     return Finding(key, module, name or c["name"], severity or c["severity"], confidence or c.get("confidence", "confirmed"),
                    c["owasp"], clean(evidence), c["impact"], c["why"], c["steps"], c["example"], c["verification"])
+
+_SEVERITY_WEIGHT = {"Critical": 40, "High": 20, "Medium": 8, "Low": 3, "Informational": 0}
+# OWASP categories that, in practice, most often chain directly into real compromise
+# rather than just weakening defense-in-depth.
+_HIGH_CHAIN_OWASP = {"A01", "A02", "A05", "A07"}
+
+def priority_score(f) -> int:
+    """A rough 'fix this first' ranking: how severe, how sure we are, and how often
+    this class of issue is a direct stepping stone to account or server takeover."""
+    score = _SEVERITY_WEIGHT.get(f.severity, 0) * 2
+    score += 15 if f.confidence == "confirmed" else 0
+    if any(f.owasp.startswith(p) for p in _HIGH_CHAIN_OWASP):
+        score += 10
+    return score
+
+def diff_key(f) -> str:
+    """Identity used to match the 'same' finding across two scans of the same host."""
+    evidence = f["evidence"] if isinstance(f, dict) else f.evidence
+    fid = f["id"] if isinstance(f, dict) else f.id
+    return f"{fid}:{evidence}"
