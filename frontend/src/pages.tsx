@@ -125,14 +125,14 @@ export const Privacy = ({ site }: { site: SiteConfig }) => {
     <h1>{t('privacy_title')}</h1>
     <p className="muted">{t('privacy_updated')}</p>
     <h2>{t('privacy_collect')}</h2>
-    <ul><li>Your email address and a hashed (Argon2id) password. We never store your password in readable form.</li>
-      <li>The websites you add, scan results and reports.</li>
-      <li>A session cookie that keeps you signed in. It is strictly necessary for the service.</li>
-      <li>An audit log of sign-ins and scans, including your IP address, used for security and abuse prevention.</li></ul>
+    <ul><li>{t('privacy_collect_1')}</li>
+      <li>{t('privacy_collect_2')}</li>
+      <li>{t('privacy_collect_3')}</li>
+      <li>{t('privacy_collect_4')}</li></ul>
     <h2>{t('privacy_use')}</h2>
-    <p>To run the service, protect it from abuse and show you your own history. We do not sell your data. Your scan data is visible only to your account.</p>
+    <p>{t('privacy_use_p')}</p>
     <h2>{t('privacy_where')}</h2>
-    <p>On our hosting provider and managed database. Scanned sites receive requests from our servers during a scan.</p>
+    <p>{t('privacy_where_p')}</p>
     <h2>{t('privacy_ads')}</h2>
     <p>{site.adsense_client ? t('privacy_ads_on') : t('privacy_ads_off')}</p>
     <h2>{t('privacy_rights')}</h2>
