@@ -104,6 +104,7 @@ function Targets() {
         <div className="head"><h3>{tg.host}</h3><span className={'tag ' + (tg.verified ? 'confirmed' : 'potential')}>{tg.verified ? `${t('tgt_verified_by')} ${tg.method}` : t('tgt_not_verified')}</span></div>
         {!tg.verified && <>
           <p>{t('tgt_prove')} <b>{t('tgt_one')}</b> {t('tgt_of_these')}</p>
+          <h4>{t('tgt_opt3')}</h4><pre>{tg.meta_tag}</pre><p className="muted">{t('tgt_opt3_hint')}</p>
           <h4>{t('tgt_opt1')}</h4><pre>{tg.txt_name}  TXT  "{tg.proof}"</pre>
           <h4>{t('tgt_opt2')}</h4><pre>{tg.file_url}{'\n\n'}{tg.proof}</pre>
         </>}

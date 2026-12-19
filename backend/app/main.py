@@ -168,7 +168,8 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
     def target_view(t):
         return {"id": t["id"], "host": t["host"], "verified": bool(t["verified_at"]), "method": t["method"],
                 "txt_name": f"_blacksignal.{t['host']}", "proof": authorization.proof(t["token"]),
-                "file_url": f"https://{t['host']}/.well-known/black-signal.txt"}
+                "file_url": f"https://{t['host']}/.well-known/black-signal.txt",
+                "meta_tag": f'<meta name="black-signal-verify" content="{t["token"]}">'}
 
     @api()
     def list_targets(req, user, _):

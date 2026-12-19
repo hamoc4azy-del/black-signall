@@ -5,7 +5,7 @@ export interface Summary { counts: Record<Severity, number>; score: number; conf
 export interface Scan { id: number; host: string; status: 'queued' | 'running' | 'completed' | 'failed'; progress: number;
   stage: string; error: string | null; created_at: string; summary?: Summary;
   result?: { findings: Finding[]; summary: Summary; notes: string[]; modules_completed: string[]; tls: Record<string, string | number> } | null; }
-export interface Target { id: number; host: string; verified: boolean; method: string | null; txt_name: string; proof: string; file_url: string; }
+export interface Target { id: number; host: string; verified: boolean; method: string | null; txt_name: string; proof: string; file_url: string; meta_tag: string; }
 export interface User { email: string; csrf: string; }
 
 let csrf = '';

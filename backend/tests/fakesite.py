@@ -39,6 +39,7 @@ def _cert(dirpath):
 
 class Handler(BaseHTTPRequestHandler):
     token_line = ""
+    meta_tag = ""  # TEST ONLY: injected into the homepage <head> to exercise the meta-tag ownership check
     def log_message(self, *a): pass
     def version_string(self): return "Apache/2.4.1"
     def do_OPTIONS(self):
@@ -49,6 +50,8 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == "/.git/HEAD": body, ctype = b"ref: refs/heads/main\n", "text/plain"
         elif self.path == "/.well-known/black-signal.txt": body = Handler.token_line.encode()
         elif self.path != "/": body, status = b"<html>not found</html>", 404
+        if self.path == "/" and Handler.meta_tag:
+            body = body.replace(b"<body>", Handler.meta_tag.encode() + b"<body>")
         self.send_response(status)
         self.send_header("Content-Type", ctype)
         if self.path == "/":

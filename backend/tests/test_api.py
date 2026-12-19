@@ -61,6 +61,16 @@ def test_unverified_target_cannot_be_scanned(app):
     assert c.post("/api/scans", json={"target_id": t["id"]}).status_code == 403
     assert c.post(f"/api/targets/{t['id']}/verify", json={}).status_code == 409
 
+def test_meta_tag_ownership_verification(app):
+    c = signup(app); t = add(c).json()
+    fakesite.Handler.token_line = "wrong"  # the other two methods must not be satisfied
+    fakesite.Handler.meta_tag = ""
+    assert c.post(f"/api/targets/{t['id']}/verify", json={}).status_code == 409
+    fakesite.Handler.meta_tag = t["meta_tag"]
+    r = c.post(f"/api/targets/{t['id']}/verify", json={})
+    assert r.status_code == 200 and r.json()["method"] == "meta"
+    fakesite.Handler.meta_tag = ""  # cleanup for later tests
+
 def test_full_flow_and_isolation(app):
     c = signup(app); t = add(c).json()
     fakesite.Handler.token_line = t["proof"]
