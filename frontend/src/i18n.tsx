@@ -1,0 +1,162 @@
+import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+
+export type Lang = 'en' | 'ar';
+
+const DICT: Record<Lang, Record<string, string>> = {
+  en: {
+    tagline: 'Discover. Analyze. Secure.', scanOnly: 'Scan only websites you own or are explicitly authorized to test.',
+    nav_dashboard: 'Dashboard', nav_targets: 'Targets', nav_signout: 'Sign out', nav_about: 'About', nav_signin: 'Sign in',
+    auth_signin: 'Sign in', auth_register: 'Create account', auth_email: 'Email', auth_password: 'Password',
+    auth_pw_hint: 'At least 12 characters.', auth_wait: 'Please wait…',
+    auth_need_account: 'Need an account? Register', auth_have_account: 'Have an account? Sign in',
+    hero_badge: 'Authorized testing only',
+    hero_title_1: 'Find the weak spots in your website', hero_title_2: 'before attackers do.',
+    hero_p: 'BLACK SIGNAL VULN SCOPE runs safe, non-destructive security checks on sites you own and explains every finding with evidence and step-by-step fixes.',
+    hero_cta: 'Sign in or create an account', hero_how: 'How it works',
+    cap_tls_t: 'TLS & certificates', cap_tls_s: 'Validity, expiry, legacy protocols',
+    cap_headers_t: 'Security headers', cap_headers_s: 'HSTS, CSP, frame & content-type',
+    cap_dns_t: 'DNS & email', cap_dns_s: 'SPF, DMARC, CAA, DNSSEC',
+    cap_panel_t: 'Exposure discovery', cap_panel_s: 'Leaked files, admin interfaces',
+    card1_t: 'Prove ownership first', card1_p: 'You can only scan a domain after proving you control it with a DNS record or a file. No exceptions.',
+    card2_t: 'Evidence, not guesses', card2_p: 'Each finding shows what was observed, its impact, how to fix it and how to verify the fix. Unconfirmed items are labelled as potential risks.',
+    card3_t: 'Reports you can keep', card3_p: 'Download a PDF report and compare scans over time in your history.',
+    checks_title: 'What we check',
+    checks_1: 'TLS certificate validity and expiry', checks_2: 'HTTP security headers (HSTS, CSP, frame and content-type protection)',
+    checks_3: 'Cookie flags', checks_4: 'Exposed files such as .env and .git',
+    checks_5: 'DNS email protections (SPF, DMARC), CAA and DNSSEC', checks_6: 'CORS and mixed-content problems',
+    checks_7: 'Passive discovery of exposed admin or management panels',
+    about_title: 'About', about_p: "BLACK SIGNAL VULN SCOPE is a website security assessment tool. It performs passive, non-destructive checks of one host's home page and a few fixed paths, then explains the results in plain language.",
+    about_how: 'How it works', about_step1: 'Create an account and add your website.',
+    about_step2: 'Prove you control it with a DNS TXT record or a small text file.', about_step3: 'Start a scan and read the report.',
+    about_not: 'What it does not do',
+    about_not_p: 'It does not log in to your site, crawl it, test for injection, or try to exploit anything. A clean report does not mean a site is secure, and the score is only a rough guide.',
+    contact_title: 'Contact', contact_not_set: 'A contact address has not been configured for this site yet.',
+    contact_text: 'For support, security reports or privacy requests, email',
+    privacy_title: 'Privacy Policy', privacy_updated: 'Last updated: December 2026',
+    privacy_collect: 'What we collect', privacy_use: 'How we use it', privacy_where: 'Where it is stored',
+    privacy_ads: 'Advertising', privacy_ads_off: 'This site does not currently show advertising. If that changes, this policy will be updated first.',
+    privacy_ads_on: 'This site shows ads served by Google AdSense. Google and its partners may use cookies to serve and measure ads. You can manage ad personalisation in your Google ad settings.',
+    privacy_rights: 'Your rights', privacy_rights_p1: 'You can ask to access or delete your account and data',
+    privacy_rights_p2: 'by emailing', privacy_rights_p3: 'through the contact page',
+    terms_title: 'Terms of Service', terms_updated: 'Last updated: December 2026',
+    terms_auth: 'Authorized use only',
+    terms_auth_p: 'You may scan only websites you own or have explicit written permission to test. You are responsible for that authorization. Scanning anyone else\u2019s site is prohibited and may be illegal.',
+    terms_accept: 'Acceptable use',
+    terms_accept_p: 'Do not use the service to attack, overload or disrupt any system, to bypass the ownership check, or to scan internal or private networks. We may rate-limit, suspend or remove accounts that break these rules.',
+    terms_guarantee: 'No guarantee',
+    terms_guarantee_p: 'Results come from automated, limited checks and may contain errors or miss problems. The service is provided as is, without warranties, and a clean report is not proof that a site is secure. To the extent allowed by law, we are not liable for losses arising from its use.',
+    terms_changes: 'Changes', terms_changes_p: 'We may update these terms. Continued use means you accept the updated terms.',
+    footer_about: 'About', footer_contact: 'Contact', footer_privacy: 'Privacy Policy', footer_terms: 'Terms of Service',
+    footer_rights: '© BLACK SIGNAL VULN SCOPE',
+    dash_title: 'Dashboard', dash_scans: 'Scans', dash_sites: 'Sites assessed', dash_crit: 'Critical + High open',
+    dash_latest: 'Findings in the latest scan of each site', dash_history: 'Scan history', dash_filtered: 'Sites with',
+    dash_findings: 'findings', dash_none: 'No scans yet. Add a target to begin.', dash_loading: 'Loading…',
+    tgt_title: 'Targets', tgt_addr: 'Website address', tgt_own: 'I own this site or have explicit written authorization to test it.',
+    tgt_add: 'Add target', tgt_verified_by: 'Verified by', tgt_not_verified: 'Not verified',
+    tgt_prove: 'Prove control of this domain using', tgt_one: 'one', tgt_of_these: 'of these, then press Verify.',
+    tgt_opt1: 'Option 1: DNS TXT record', tgt_opt2: 'Option 2: a text file containing only this line',
+    tgt_start_scan: 'Start scan', tgt_verify: 'Verify', tgt_remove: 'Remove', tgt_scanning: 'Scanning',
+    tgt_scanning_note: 'This can take up to two minutes.', tgt_remove_confirm: 'Remove',
+    rpt_download: 'Download PDF', rpt_scanning: 'Scanning', rpt_loading: 'Loading…',
+    rpt_summary_1: 'confirmed,', rpt_summary_2: 'potential. The score is a rough heuristic. These are passive checks of the home page and a few fixed paths, so a clean result does not prove a site is secure.',
+    rpt_failed: 'Scan failed:',
+    find_confirmed: 'Confirmed', find_potential: 'Potential risk', find_evidence: 'Evidence', find_impact: 'Potential impact',
+    find_why: 'Why it matters', find_remediation: 'Remediation', find_example: 'Secure example', find_verify: 'Verify the fix',
+    find_explain: 'Explain in plain language', find_ai: 'AI explanation', find_builtin: 'Built-in explanation (AI not configured or unavailable)',
+  },
+  ar: {
+    tagline: 'اكتشف. حلّل. أمّن.', scanOnly: 'افحص فقط المواقع التي تملكها أو لديك تصريح صريح بفحصها.',
+    nav_dashboard: 'لوحة التحكم', nav_targets: 'الأهداف', nav_signout: 'تسجيل الخروج', nav_about: 'من نحن', nav_signin: 'تسجيل الدخول',
+    auth_signin: 'تسجيل الدخول', auth_register: 'إنشاء حساب', auth_email: 'البريد الإلكتروني', auth_password: 'كلمة المرور',
+    auth_pw_hint: '12 حرفًا على الأقل.', auth_wait: 'جارٍ المعالجة…',
+    auth_need_account: 'ليس لديك حساب؟ سجّل', auth_have_account: 'لديك حساب؟ سجّل الدخول',
+    hero_badge: 'فحص مصرّح به فقط',
+    hero_title_1: 'اكتشف نقاط الضعف في موقعك', hero_title_2: 'قبل أن يكتشفها المهاجمون.',
+    hero_p: 'يقوم BLACK SIGNAL VULN SCOPE بفحوصات أمنية آمنة غير مدمّرة للمواقع التي تملكها، ويشرح كل ثغرة بالدليل وخطوات الإصلاح.',
+    hero_cta: 'سجّل الدخول أو أنشئ حسابًا', hero_how: 'كيف يعمل',
+    cap_tls_t: 'شهادات TLS', cap_tls_s: 'الصلاحية وتاريخ الانتهاء والبروتوكولات القديمة',
+    cap_headers_t: 'ترويسات الأمان', cap_headers_s: 'HSTS وCSP وحماية الإطارات والمحتوى',
+    cap_dns_t: 'DNS والبريد', cap_dns_s: 'SPF وDMARC وCAA وDNSSEC',
+    cap_panel_t: 'اكتشاف التسريبات', cap_panel_s: 'ملفات مسرّبة وواجهات إدارة',
+    card1_t: 'إثبات الملكية أولاً', card1_p: 'لا يمكنك فحص نطاق إلا بعد إثبات تحكمك فيه عبر سجل DNS أو ملف. بدون استثناءات.',
+    card2_t: 'دليل، لا تخمين', card2_p: 'كل ثغرة تعرض ما تمت ملاحظته وأثرها وطريقة إصلاحها والتحقق من الإصلاح. العناصر غير المؤكدة تُصنَّف كمخاطر محتملة.',
+    card3_t: 'تقارير تحتفظ بها', card3_p: 'حمّل تقرير PDF وقارن الفحوصات عبر الزمن في سجلك.',
+    checks_title: 'ماذا نفحص',
+    checks_1: 'صلاحية شهادة TLS وتاريخ انتهائها', checks_2: 'ترويسات أمان HTTP (HSTS وCSP وحماية الإطارات والمحتوى)',
+    checks_3: 'إعدادات الكوكيز', checks_4: 'الملفات المكشوفة مثل .env و.git',
+    checks_5: 'حماية البريد عبر DNS (SPF وDMARC) وCAA وDNSSEC', checks_6: 'مشاكل CORS والمحتوى المختلط',
+    checks_7: 'اكتشاف سلبي لواجهات الإدارة المكشوفة للعامة',
+    about_title: 'من نحن', about_p: 'BLACK SIGNAL VULN SCOPE أداة لتقييم أمان المواقع. تُجري فحوصًا سلبية غير مدمّرة للصفحة الرئيسية وبعض المسارات الثابتة، ثم تشرح النتائج بلغة واضحة.',
+    about_how: 'كيف يعمل', about_step1: 'أنشئ حسابًا وأضف موقعك.',
+    about_step2: 'أثبت تحكمك فيه بسجل DNS TXT أو ملف نصي صغير.', about_step3: 'ابدأ الفحص واقرأ التقرير.',
+    about_not: 'ما لا يفعله',
+    about_not_p: 'لا يسجّل الدخول لموقعك، ولا يزحف عليه، ولا يختبر الحقن، ولا يحاول استغلال أي شيء. تقرير نظيف لا يعني أن الموقع آمن، والدرجة مجرد مؤشر تقريبي.',
+    contact_title: 'تواصل معنا', contact_not_set: 'لم يتم إعداد بريد تواصل لهذا الموقع بعد.',
+    contact_text: 'للدعم أو تقارير الأمان أو طلبات الخصوصية، راسلنا على',
+    privacy_title: 'سياسة الخصوصية', privacy_updated: 'آخر تحديث: ديسمبر 2026',
+    privacy_collect: 'ما الذي نجمعه', privacy_use: 'كيف نستخدمه', privacy_where: 'أين يُخزَّن',
+    privacy_ads: 'الإعلانات', privacy_ads_off: 'لا يعرض هذا الموقع إعلانات حاليًا. إذا تغيّر ذلك، سيتم تحديث هذه السياسة أولًا.',
+    privacy_ads_on: 'يعرض هذا الموقع إعلانات من Google AdSense. قد تستخدم Google وشركاؤها ملفات تعريف الارتباط لعرض الإعلانات وقياسها. يمكنك إدارة تخصيص الإعلانات من إعدادات إعلانات Google.',
+    privacy_rights: 'حقوقك', privacy_rights_p1: 'يمكنك طلب الوصول إلى حسابك وبياناتك أو حذفها',
+    privacy_rights_p2: 'عبر مراسلتنا على', privacy_rights_p3: 'عبر صفحة التواصل',
+    terms_title: 'شروط الاستخدام', terms_updated: 'آخر تحديث: ديسمبر 2026',
+    terms_auth: 'الاستخدام المصرّح به فقط',
+    terms_auth_p: 'يمكنك فحص المواقع التي تملكها فقط أو التي لديك تصريح كتابي صريح لاختبارها. أنت مسؤول عن هذا التصريح. فحص موقع شخص آخر ممنوع وقد يكون مخالفًا للقانون.',
+    terms_accept: 'الاستخدام المقبول',
+    terms_accept_p: 'لا تستخدم الخدمة لمهاجمة أو إرهاق أو تعطيل أي نظام، أو لتجاوز التحقق من الملكية، أو لفحص شبكات داخلية أو خاصة. قد نحدّ من الطلبات أو نوقف أو نحذف الحسابات المخالفة.',
+    terms_guarantee: 'بدون ضمان',
+    terms_guarantee_p: 'النتائج تأتي من فحوصات آلية محدودة وقد تحتوي أخطاء أو تفوت مشاكل. تُقدَّم الخدمة كما هي دون ضمانات، وتقرير نظيف ليس دليلًا على أن الموقع آمن. وبالقدر الذي يسمح به القانون، لا نتحمل مسؤولية الخسائر الناتجة عن استخدامها.',
+    terms_changes: 'التغييرات', terms_changes_p: 'قد نحدّث هذه الشروط. استمرارك في الاستخدام يعني موافقتك على الشروط المحدّثة.',
+    footer_about: 'من نحن', footer_contact: 'تواصل معنا', footer_privacy: 'سياسة الخصوصية', footer_terms: 'شروط الاستخدام',
+    footer_rights: '© BLACK SIGNAL VULN SCOPE',
+    dash_title: 'لوحة التحكم', dash_scans: 'الفحوصات', dash_sites: 'المواقع المقيَّمة', dash_crit: 'حرجة وعالية مفتوحة',
+    dash_latest: 'نتائج آخر فحص لكل موقع', dash_history: 'سجل الفحوصات', dash_filtered: 'مواقع بها',
+    dash_findings: 'نتائج', dash_none: 'لا توجد فحوصات بعد. أضف هدفًا للبدء.', dash_loading: 'جارٍ التحميل…',
+    tgt_title: 'الأهداف', tgt_addr: 'عنوان الموقع', tgt_own: 'أملك هذا الموقع أو لديّ تصريح كتابي صريح لاختباره.',
+    tgt_add: 'إضافة هدف', tgt_verified_by: 'تم التحقق عبر', tgt_not_verified: 'غير مُتحقَّق منه',
+    tgt_prove: 'أثبت تحكمك في هذا النطاق باستخدام', tgt_one: 'واحدة', tgt_of_these: 'من هاتين الطريقتين، ثم اضغط تحقق.',
+    tgt_opt1: 'الخيار الأول: سجل DNS TXT', tgt_opt2: 'الخيار الثاني: ملف نصي يحتوي هذا السطر فقط',
+    tgt_start_scan: 'بدء الفحص', tgt_verify: 'تحقق', tgt_remove: 'حذف', tgt_scanning: 'جارٍ فحص',
+    tgt_scanning_note: 'قد يستغرق هذا حتى دقيقتين.', tgt_remove_confirm: 'حذف',
+    rpt_download: 'تحميل PDF', rpt_scanning: 'جارٍ فحص', rpt_loading: 'جارٍ التحميل…',
+    rpt_summary_1: 'مؤكدة،', rpt_summary_2: 'محتملة. الدرجة مجرد تقدير تقريبي. هذه فحوصات سلبية للصفحة الرئيسية وبعض المسارات الثابتة، فنتيجة نظيفة لا تثبت أن الموقع آمن.',
+    rpt_failed: 'فشل الفحص:',
+    find_confirmed: 'مؤكدة', find_potential: 'خطر محتمل', find_evidence: 'الدليل', find_impact: 'الأثر المحتمل',
+    find_why: 'لماذا يهم', find_remediation: 'الإصلاح', find_example: 'مثال آمن', find_verify: 'التحقق من الإصلاح',
+    find_explain: 'اشرح بلغة بسيطة', find_ai: 'شرح بالذكاء الاصطناعي', find_builtin: 'شرح مدمج (الذكاء الاصطناعي غير مُفعَّل أو غير متاح)',
+  },
+};
+
+const LangCtx = createContext<{ lang: Lang; setLang: (l: Lang) => void; t: (k: string) => string }>({ lang: 'en', setLang: () => {}, t: (k) => k });
+
+export function LangProvider({ children }: { children: React.ReactNode }) {
+  const [lang, setLangState] = useState<Lang>(() => {
+    try {
+      const saved = localStorage.getItem('bs_lang');
+      if (saved === 'en' || saved === 'ar') return saved;
+    } catch { /* private browsing or no DOM (SSR/tests) */ }
+    try {
+      return navigator.language?.toLowerCase().startsWith('ar') ? 'ar' : 'en';
+    } catch { /* no DOM (SSR/tests) */ }
+    return 'en';
+  });
+  useEffect(() => {
+    try {
+      document.documentElement.lang = lang;
+      document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
+    } catch { /* no DOM */ }
+    try { localStorage.setItem('bs_lang', lang); } catch { /* private browsing or no DOM */ }
+  }, [lang]);
+  const setLang = (l: Lang) => setLangState(l);
+  const t = useMemo(() => (k: string) => DICT[lang][k] ?? DICT.en[k] ?? k, [lang]);
+  return <LangCtx.Provider value={{ lang, setLang, t }}>{children}</LangCtx.Provider>;
+}
+export const useLang = () => useContext(LangCtx);
+export const LangToggle = () => {
+  const { lang, setLang } = useLang();
+  return (
+    <button type="button" className="lang-toggle" onClick={() => setLang(lang === 'ar' ? 'en' : 'ar')} aria-label="Switch language / تبديل اللغة">
+      {lang === 'ar' ? 'EN' : 'عربي'}
+    </button>
+  );
+};

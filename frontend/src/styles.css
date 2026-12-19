@@ -71,3 +71,13 @@ button.ghost:hover,.button.ghost:hover{border-color:var(--gold);color:var(--gold
 .card:hover{border-color:#333}
 .badge.sev-Critical,.badge.sev-High{box-shadow:0 0 10px rgba(255,45,58,.35)}
 ::selection{background:rgba(193,18,31,.4)}
+
+/* --- language toggle --- */
+.lang-toggle{background:#161616;border:1px solid #333;color:var(--gold);padding:4px 12px;border-radius:6px;font-weight:600;font-size:.85rem;cursor:pointer;transition:border-color .15s,color .15s}
+.lang-toggle:hover{border-color:var(--gold);color:#fff}
+[dir="rtl"] body{font-family:'Tahoma','Segoe UI',system-ui,sans-serif}
+[dir="rtl"] nav{flex-direction:row-reverse}
+[dir="rtl"] .head{flex-direction:row-reverse}
+[dir="rtl"] .stats,[dir="rtl"] .grid3,[dir="rtl"] .caprow{direction:rtl}
+[dir="rtl"] .actions{flex-direction:row-reverse}
+[dir="rtl"] pre{direction:ltr;text-align:left}
