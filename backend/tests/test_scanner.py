@@ -64,6 +64,10 @@ def test_full_scan_against_insecure_site():
     assert "topsecretvalue" not in blob and "supersecretsession" not in blob and "abc123" not in blob
     assert all(f["evidence"] and f["steps"] and f["example"] and f["verification"] for f in res["findings"])
     assert res["findings"][0]["severity"] == "Critical"
+    by_id = {f["id"]: f for f in res["findings"]}
+    assert "add_header Strict-Transport-Security" in by_id["hsts_missing"]["fixes"]["nginx"]
+    assert "helmet" in by_id["hsts_missing"]["fixes"]["express"]
+    assert all(f["priority"] >= res["findings"][i + 1]["priority"] for i, f in enumerate(res["findings"][:-1]))
 
 def test_untrusted_certificate_is_reported():
     factory = fakesite.start()

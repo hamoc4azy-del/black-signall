@@ -1,5 +1,5 @@
-from dataclasses import dataclass, asdict
-from .catalog import CATALOG
+from dataclasses import dataclass, asdict, field
+from .catalog import CATALOG, FIXES
 
 SEVERITIES = ["Critical", "High", "Medium", "Low", "Informational"]
 
@@ -7,6 +7,7 @@ SEVERITIES = ["Critical", "High", "Medium", "Low", "Informational"]
 class Finding:
     id: str; module: str; name: str; severity: str; confidence: str; owasp: str
     evidence: str; impact: str; why: str; steps: list; example: str; verification: str
+    fixes: dict = field(default_factory=dict)  # platform name -> ready-to-paste snippet
     def to_dict(self): return asdict(self)
 
 def clean(text, limit=600):
@@ -19,7 +20,8 @@ def finding(key, module, evidence, severity=None, confidence=None, name=None) ->
         raise ValueError(f"finding {key} has no evidence")
     c = CATALOG[key]
     return Finding(key, module, name or c["name"], severity or c["severity"], confidence or c.get("confidence", "confirmed"),
-                   c["owasp"], clean(evidence), c["impact"], c["why"], c["steps"], c["example"], c["verification"])
+                   c["owasp"], clean(evidence), c["impact"], c["why"], c["steps"], c["example"], c["verification"],
+                   dict(FIXES.get(key, {})))
 
 _SEVERITY_WEIGHT = {"Critical": 40, "High": 20, "Medium": 8, "Low": 3, "Informational": 0}
 # OWASP categories that, in practice, most often chain directly into real compromise

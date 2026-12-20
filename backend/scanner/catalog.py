@@ -121,3 +121,70 @@ CATALOG = {
 "dnssec_missing": _e("DNSSEC not detected", "Informational", "A02", "DNS answers are not cryptographically authenticated.", "No DS record was returned.",
    ["Enable DNSSEC at your DNS provider and registrar."], "Publish the DS record at the registrar.", "dig +short DS example.com", "potential"),
 }
+
+def _headers(nginx=None, apache=None, vercel=None, express=None):
+    """Only include the platforms that actually apply to this particular finding."""
+    out = {}
+    if nginx: out["nginx"] = nginx
+    if apache: out["apache"] = apache
+    if vercel: out["vercel"] = vercel
+    if express: out["express"] = express
+    return out
+
+def _vercel_header(key, value):
+    return ('// vercel.json\n{"headers": [{"source": "/(.*)", "headers": '
+            f'[{{"key": "{key}", "value": "{value}"}}]}}]}}')
+
+# Ready-to-paste, platform-specific remediation for the findings where the fix is a
+# config/header/DNS change rather than an application-logic rewrite. Not every
+# finding has one -- e.g. "fix your exception handling" has no universal snippet,
+# so those just keep the generic example from CATALOG above.
+FIXES = {
+ "hsts_missing": _headers(
+   nginx='add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;',
+   apache='Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains"',
+   vercel=_vercel_header("Strict-Transport-Security", "max-age=31536000; includeSubDomains"),
+   express="app.use(helmet.hsts({ maxAge: 31536000, includeSubDomains: true }));"),
+ "csp_missing": _headers(
+   nginx='add_header Content-Security-Policy "default-src \'self\'; object-src \'none\'; base-uri \'none\'; frame-ancestors \'none\'" always;',
+   apache='Header always set Content-Security-Policy "default-src \'self\'; object-src \'none\'; base-uri \'none\'; frame-ancestors \'none\'"',
+   vercel=_vercel_header("Content-Security-Policy", "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"),
+   express="app.use(helmet.contentSecurityPolicy({ directives: { defaultSrc: [\"'self'\"], objectSrc: [\"'none'\"] } }));"),
+ "csp_weak": _headers(
+   nginx="add_header Content-Security-Policy \"script-src 'self' 'nonce-{random}'\" always;",
+   express="// generate a per-request nonce and pass it to helmet.contentSecurityPolicy({ directives: { scriptSrc: [\"'self'\", (req,res)=>`'nonce-${res.locals.nonce}'`] } })"),
+ "xcto_missing": _headers(
+   nginx='add_header X-Content-Type-Options "nosniff" always;', apache='Header always set X-Content-Type-Options "nosniff"',
+   vercel=_vercel_header("X-Content-Type-Options", "nosniff"), express="app.use(helmet.noSniff());"),
+ "frame_missing": _headers(
+   nginx='add_header X-Frame-Options "DENY" always;\nadd_header Content-Security-Policy "frame-ancestors \'none\'" always;',
+   apache='Header always set X-Frame-Options "DENY"', vercel=_vercel_header("X-Frame-Options", "DENY"),
+   express="app.use(helmet.frameguard({ action: 'deny' }));"),
+ "referrer_missing": _headers(
+   nginx='add_header Referrer-Policy "strict-origin-when-cross-origin" always;',
+   vercel=_vercel_header("Referrer-Policy", "strict-origin-when-cross-origin"),
+   express="app.use(helmet.referrerPolicy({ policy: 'strict-origin-when-cross-origin' }));"),
+ "permissions_missing": _headers(
+   nginx='add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;',
+   vercel=_vercel_header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")),
+ "version_disclosure": _headers(nginx="server_tokens off;", apache="ServerTokens Prod\nServerSignature Off",
+   express="app.disable('x-powered-by');"),
+ "tls_legacy": _headers(nginx="ssl_protocols TLSv1.2 TLSv1.3;", apache="SSLProtocol -all +TLSv1.2 +TLSv1.3"),
+ "cookie_secure": _headers(express="res.cookie('id', v, { secure: true, httpOnly: true, sameSite: 'lax' });"),
+ "cookie_httponly": _headers(express="res.cookie('id', v, { httpOnly: true, secure: true, sameSite: 'lax' });"),
+ "cookie_samesite": _headers(express="res.cookie('id', v, { sameSite: 'lax', secure: true });"),
+ "cors_any": _headers(
+   nginx='add_header Access-Control-Allow-Origin "https://app.example.com" always;',
+   express="app.use(cors({ origin: ['https://app.example.com'] }));"),
+ "cors_credentials": _headers(
+   express="app.use(cors({ origin: ['https://app.example.com'], credentials: true }));"),
+ "trace_allowed": _headers(nginx="if ($request_method = TRACE) { return 405; }", apache="TraceEnable off"),
+ "security_txt": _headers(nginx="# serve a static file at /.well-known/security.txt",
+   apache="# place a static file at /.well-known/security.txt"),
+ "spf_missing": {"dns": 'example.com.  IN TXT  "v=spf1 include:_spf.provider.example -all"'},
+ "spf_permissive": {"dns": 'example.com.  IN TXT  "v=spf1 mx -all"'},
+ "dmarc_missing": {"dns": '_dmarc.example.com.  IN TXT  "v=DMARC1; p=quarantine; rua=mailto:dmarc@example.com"'},
+ "dmarc_none": {"dns": '_dmarc.example.com.  IN TXT  "v=DMARC1; p=reject; rua=mailto:dmarc@example.com"'},
+ "caa_missing": {"dns": 'example.com.  IN CAA  0 issue "letsencrypt.org"'},
+ "dnssec_missing": {"dns": "# enable DNSSEC signing in your DNS provider's dashboard, then add the DS record at your domain registrar"},
+}

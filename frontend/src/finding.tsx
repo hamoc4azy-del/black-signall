@@ -2,10 +2,14 @@ import React, { useState } from 'react';
 import { api, type Finding } from './api';
 import { useLang } from './i18n';
 
+const PLATFORM_LABEL: Record<string, string> = { nginx: 'Nginx', apache: 'Apache', vercel: 'Vercel', express: 'Express/Node', dns: 'DNS' };
+
 export function FindingCard({ f, scanId, index }: { f: Finding; scanId: number; index: number }) {
   const { t } = useLang();
   const [explanation, setExplanation] = useState<{ source: string; text: string } | null>(null);
   const [err, setErr] = useState('');
+  const platforms = Object.keys(f.fixes || {});
+  const [platform, setPlatform] = useState(platforms[0] || '');
   return (
     <details className="finding">
       <summary>
@@ -21,6 +25,15 @@ export function FindingCard({ f, scanId, index }: { f: Finding; scanId: number; 
         <h4>{t('find_why')}</h4><p>{f.why}</p>
         <h4>{t('find_remediation')}</h4><ol>{f.steps.map((s) => <li key={s}>{s}</li>)}</ol>
         <h4>{t('find_example')}</h4><pre>{f.example}</pre>
+        {platforms.length > 0 && <>
+          <h4>{t('find_autofix')}</h4>
+          <div className="platform-tabs">{platforms.map((p) => (
+            <button key={p} type="button" className={'tab' + (p === platform ? ' active' : '')} onClick={() => setPlatform(p)}>
+              {PLATFORM_LABEL[p] || p}
+            </button>))}
+          </div>
+          <pre>{f.fixes![platform]}</pre>
+        </>}
         <h4>{t('find_verify')}</h4><pre>{f.verification}</pre>
         <button className="ghost" onClick={() => api<{ source: string; text: string }>(`/scans/${scanId}/findings/${index}/explain`).then(setExplanation).catch((e) => setErr(e.message))}>
           {t('find_explain')}

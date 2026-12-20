@@ -81,3 +81,8 @@ button.ghost:hover,.button.ghost:hover{border-color:var(--gold);color:var(--gold
 [dir="rtl"] .stats,[dir="rtl"] .grid3,[dir="rtl"] .caprow{direction:rtl}
 [dir="rtl"] .actions{flex-direction:row-reverse}
 [dir="rtl"] pre{direction:ltr;text-align:left}
+
+/* --- auto-fix platform tabs --- */
+.platform-tabs{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}
+.platform-tabs .tab{background:#161616;border:1px solid #333;color:var(--muted);padding:3px 10px;border-radius:5px;font-size:.8rem;cursor:pointer}
+.platform-tabs .tab.active{border-color:var(--gold);color:var(--gold)}

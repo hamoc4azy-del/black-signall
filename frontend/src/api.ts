@@ -1,7 +1,7 @@
 export type Severity = 'Critical' | 'High' | 'Medium' | 'Low' | 'Informational';
 export interface Finding { id: string; module: string; name: string; severity: Severity; confidence: 'confirmed' | 'potential';
   owasp: string; evidence: string; impact: string; why: string; steps: string[]; example: string; verification: string;
-  priority?: number; status?: 'new' | 'persisting'; }
+  priority?: number; status?: 'new' | 'persisting'; fixes?: Record<string, string>; }
 export interface Summary { counts: Record<Severity, number>; score: number; confirmed: number; potential: number; }
 export interface Scan { id: number; host: string; status: 'queued' | 'running' | 'completed' | 'failed'; progress: number;
   stage: string; error: string | null; created_at: string; summary?: Summary;
