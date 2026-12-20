@@ -88,7 +88,7 @@ class SafeFetcher:
     """Pinned to one authorized host. Resolves once, validates every answer, then
     connects to the validated IP only, so a second DNS answer (rebinding) is never used."""
 
-    def __init__(self, host, max_requests=30, deadline_s=60, delay=0.1, resolve=system_resolve, connect=None):
+    def __init__(self, host, max_requests=55, deadline_s=60, delay=0.1, resolve=system_resolve, connect=None):
         self.host = normalize_host(host)
         self.requests_left = max_requests
         self.deadline = time.monotonic() + deadline_s

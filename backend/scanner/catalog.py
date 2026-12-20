@@ -99,6 +99,29 @@ CATALOG = {
    "Vary: Origin tells caches that the response depends on the request's Origin header and must not be reused across origins.",
    ["Add 'Vary: Origin' (or 'Vary: *') whenever Access-Control-Allow-Origin reflects the request's Origin."],
    "Vary: Origin", _H + "vary", "potential"),
+ "reflected_input_unescaped": _e("Possible reflected cross-site scripting (XSS)", "High", "A05",
+   "If this is exploitable, an attacker can craft a link that runs script in a visitor's browser -- stealing "
+   "session cookies or acting as the visitor.",
+   "A harmless probe value containing <, >, \" and ' was placed in this parameter and came back in the page "
+   "without being HTML-encoded. That alone is not proof of a working exploit -- only that the server is not "
+   "encoding this value, which is the precondition for one.",
+   ["Open the same URL in a browser with the parameter set to a real test payload and confirm script actually runs "
+    "before treating this as certain.",
+    "HTML-encode all output by default; use your framework's auto-escaping templates rather than building HTML by hand.",
+    "Add a strict Content-Security-Policy as defense in depth."],
+   "Let your templating engine escape by default (Jinja2/Django autoescape, React's JSX, Vue's {{ }}, "
+   "PHP's htmlspecialchars()) instead of concatenating request values into HTML.",
+   "Manual check required -- no header or single request proves exploitability by itself.", "potential"),
+ "sql_error_signature": _e("Possible SQL injection (database error signature)", "Critical", "A05",
+   "If this is exploitable, an attacker can read, modify or delete data in the database behind this parameter.",
+   "A single quote placed in this parameter produced a database error message that the identical request without "
+   "the quote did not -- a classic sign the value reaches a SQL query without being escaped or parameterized.",
+   ["Confirm by hand in a test environment; an error message alone is not proof of full exploitability.",
+    "Use parameterized queries or prepared statements everywhere -- never build SQL by string concatenation.",
+    "Turn off detailed database error pages in production."],
+   "Use your database driver's parameterized query API (e.g. psycopg's %s placeholders, or an ORM) instead of "
+   "formatting values into SQL text.",
+   "Manual check required -- an error signature alone is not proof of exploitability.", "potential"),
  "trace_allowed": _e("TRACE method advertised", "Low", "A02", "Request headers may be echoed back.", "TRACE is rarely needed.",
    ["Disable TRACE."], "TraceEnable off", "curl -X OPTIONS -i https://example.com", "potential"),
  "password_http": _e("Password form served or submitted over HTTP", "High", "A04", "Passwords can be intercepted.", "Credentials must only travel encrypted.",

@@ -1,6 +1,7 @@
 """TEST ONLY. A deliberately insecure local site with HTTPS from a throwaway CA.
 The scanner reaches it through injected resolve/connect functions; production has no such switch."""
 import datetime as dt, ipaddress, os, socket, ssl, tempfile, threading
+from urllib.parse import parse_qs, urlsplit
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
@@ -10,6 +11,7 @@ from scanner.net import SafeFetcher
 
 HOST, PUBLIC_IP = "demo.example.com", "93.184.215.14"
 PAGE = b"""<html><body><form method=post action=/login><input type=password name=p></form>
+<a href="/search?q=hello">search</a>
 <script src="https://cdn.example.net/jquery-1.12.4.min.js"></script><script src="http://cdn.example.net/x.js"></script>
 <script src="/app.js"></script></body></html>"""
 
@@ -51,6 +53,14 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == "/.git/HEAD": body, ctype = b"ref: refs/heads/main\n", "text/plain"
         elif self.path == "/app.js": body, ctype = b"const t='ghp_" + b"a" * 36 + b"';", "application/javascript"
         elif self.path == "/.well-known/black-signal.txt": body = Handler.token_line.encode()
+        elif self.path.startswith("/search"):
+            # TEST ONLY: deliberately vulnerable, so the active-probe module has something real to find.
+            q = (parse_qs(urlsplit(self.path).query).get("q") or [""])[0]
+            if "'" in q:
+                body = ("<html><body>You have an error in your SQL syntax; check the manual that "
+                         "corresponds to your MySQL server version for q=" + q + "</body></html>").encode()
+            else:
+                body = ("<html><body>Results for: " + q + "</body></html>").encode()
         elif self.path != "/": body, status = b"<html>not found</html>", 404
         if self.path == "/" and Handler.meta_tag:
             body = body.replace(b"<body>", Handler.meta_tag.encode() + b"<body>")

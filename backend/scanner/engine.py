@@ -13,7 +13,7 @@ class Context:
 class ScanFailed(Exception): pass
 
 def run_scan(host, progress=lambda pct, label: None, fetcher=None, dns_query=dnsclient.query):
-    fetcher = fetcher or SafeFetcher(host, max_requests=30, deadline_s=90)
+    fetcher = fetcher or SafeFetcher(host, max_requests=55, deadline_s=90)
     ctx = Context(fetcher.host, fetcher, dns_query)
     findings = []
     progress(5, "Resolving and connecting")

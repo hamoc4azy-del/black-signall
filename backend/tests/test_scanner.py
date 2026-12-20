@@ -57,11 +57,17 @@ def test_full_scan_against_insecure_site():
     ids = {f["id"] for f in res["findings"]}
     for expected in ["env_exposed", "git_exposed", "cors_credentials", "cors_null_origin", "cookie_secure", "cookie_httponly",
                      "hsts_missing", "csp_missing", "http_no_redirect", "cert_expiring", "old_library", "mixed_content",
-                     "trace_allowed", "spf_missing", "dmarc_missing", "version_disclosure", "secret_in_page"]:
+                     "trace_allowed", "spf_missing", "dmarc_missing", "version_disclosure", "secret_in_page",
+                     "reflected_input_unescaped", "sql_error_signature"]:
         assert expected in ids, (expected, res["notes"])
     assert "cert_invalid" not in ids and "phpinfo" not in ids and "server_status" not in ids
     secret_finding = next(f for f in res["findings"] if f["id"] == "secret_in_page" and "app.js" in f["evidence"])
     assert "GitHub token" in secret_finding["evidence"]
+    by_id_early = {f["id"]: f for f in res["findings"]}
+    assert by_id_early["reflected_input_unescaped"]["confidence"] == "potential"
+    assert "/search" in by_id_early["reflected_input_unescaped"]["evidence"]
+    assert by_id_early["sql_error_signature"]["confidence"] == "potential"
+    assert "/search" in by_id_early["sql_error_signature"]["evidence"]
     blob = str(res)
     assert "topsecretvalue" not in blob and "supersecretsession" not in blob and "abc123" not in blob
     assert "ghp_" not in blob

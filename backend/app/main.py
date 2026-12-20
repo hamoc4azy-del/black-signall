@@ -222,7 +222,7 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
         try:
             db.all("UPDATE scans SET status='running' WHERE id=$1", scan_id)
             def progress(pct, stage): db.all("UPDATE scans SET progress=$1, stage=$2 WHERE id=$3", pct, stage, scan_id)
-            res = run_scan(host, progress, fetcher=fetcher_factory(host, max_requests=30, deadline_s=90), dns_query=dns_query)
+            res = run_scan(host, progress, fetcher=fetcher_factory(host, max_requests=55, deadline_s=90), dns_query=dns_query)
             prev = db.one("""SELECT result FROM scans WHERE user_id=$1 AND host=$2 AND status='completed' AND id<>$3
                               ORDER BY id DESC LIMIT 1""", user_id, host, scan_id)
             if prev and prev["result"]:
