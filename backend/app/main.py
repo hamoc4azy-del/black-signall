@@ -16,7 +16,7 @@ from scanner.net import SafeFetcher, BlockedTarget, FetchError, normalize_host
 from . import authorization, security
 from .config import Config
 from .db import Database, UniqueViolation
-from .explain import explain
+from .explain import explain, chat
 from .report import build_pdf
 
 log = logging.getLogger("blacksignal")
@@ -33,6 +33,12 @@ class NewTarget(Strict):
     authorized: bool
 class NewScan(Strict):
     target_id: int = Field(gt=0)
+class ChatTurn(Strict):
+    role: str = Field(pattern="^(user|assistant)$")
+    text: str = Field(max_length=2000)
+class ChatRequest(Strict):
+    question: str = Field(min_length=1, max_length=2000)
+    history: list[ChatTurn] = Field(default_factory=list, max_length=20)
 
 class ApiError(Exception):
     def __init__(self, status, msg): self.status, self.msg = status, msg
@@ -286,6 +292,14 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
         limit(f"ai:{user['user_id']}", 40, 3600)
         return explain(findings[i], cfg)
 
+    @api(model=ChatRequest)
+    def chat_finding(req, user, data):
+        s = own_scan(user, pid(req)); i = req.path_params["index"]
+        findings = (s["result"] or {}).get("findings", [])
+        if i >= len(findings): raise ApiError(404, "Not found")
+        limit(f"ai-chat:{user['user_id']}", 30, 3600)
+        return chat(findings[i], cfg, [t.model_dump() for t in data.history], data.question)
+
     async def health(req):
         try:
             await run_in_threadpool(db.one, "SELECT 1 AS ok")
@@ -320,6 +334,7 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
         Route("/api/scans", list_scans), Route("/api/scans", create_scan, methods=["POST"]),
         Route("/api/scans/{id:int}", get_scan), Route("/api/scans/{id:int}/report.pdf", scan_pdf),
         Route("/api/scans/{id:int}/findings/{index:int}/explain", explain_finding),
+        Route("/api/scans/{id:int}/findings/{index:int}/chat", chat_finding, methods=["POST"]),
         Route("/.well-known/black-signal.txt", ownership_file),
         Route("/api/config", site_config), Route("/ads.txt", ads_txt),
         Route("/", index), Mount("/static", StaticFiles(directory=static, check_dir=False))]

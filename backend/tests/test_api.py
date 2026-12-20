@@ -86,10 +86,14 @@ def test_full_flow_and_isolation(app):
     text = "".join(p.extract_text() for p in PdfReader(io.BytesIO(pdf.content)).pages)
     assert "BLACK SIGNAL" in text and "Environment file publicly readable" in text and "topsecretvalue" not in text
     assert c.get(f"/api/scans/{sid}/findings/0/explain").json()["source"] == "built-in"
+    chat_r = c.post(f"/api/scans/{sid}/findings/0/chat", json={"question": "How do I fix this?", "history": []})
+    assert chat_r.status_code == 200 and chat_r.json()["source"] == "built-in"
+    assert c.post(f"/api/scans/{sid}/findings/0/chat", json={"question": ""}).status_code == 422
     assert c.get("/api/scans").json()[0]["summary"]["score"] < 50
     other = signup(app, "b@example.com")
     for p in [f"/api/scans/{sid}", f"/api/scans/{sid}/report.pdf", f"/api/scans/{sid}/findings/0/explain"]:
         assert other.get(p).status_code == 404
+    assert other.post(f"/api/scans/{sid}/findings/0/chat", json={"question": "hi"}).status_code == 404
     assert other.post(f"/api/targets/{t['id']}/verify", json={}).status_code == 404
     assert other.post("/api/scans", json={"target_id": t["id"]}).status_code == 404
     assert other.delete(f"/api/targets/{t['id']}", headers={"content-type": "application/json"}).status_code == 404

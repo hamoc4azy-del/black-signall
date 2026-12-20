@@ -4,6 +4,39 @@ import { useLang } from './i18n';
 
 const PLATFORM_LABEL: Record<string, string> = { nginx: 'Nginx', apache: 'Apache', vercel: 'Vercel', express: 'Express/Node', dns: 'DNS' };
 
+type ChatTurn = { role: 'user' | 'assistant'; text: string };
+
+function FindingChat({ scanId, index }: { scanId: number; index: number }) {
+  const { t } = useLang();
+  const [open, setOpen] = useState(false);
+  const [turns, setTurns] = useState<ChatTurn[]>([]);
+  const [q, setQ] = useState(''); const [busy, setBusy] = useState(false); const [err, setErr] = useState('');
+  const send = async () => {
+    const question = q.trim();
+    if (!question || busy) return;
+    setBusy(true); setErr(''); setQ('');
+    const next = [...turns, { role: 'user' as const, text: question }];
+    setTurns(next);
+    try {
+      const r = await api<{ source: string; text: string }>(`/scans/${scanId}/findings/${index}/chat`, 'POST',
+        { question, history: turns });
+      setTurns([...next, { role: 'assistant', text: r.text }]);
+    } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+  };
+  if (!open) return <button className="ghost" onClick={() => setOpen(true)}>{t('find_chat_open')}</button>;
+  return (
+    <div className="chat">
+      <h4>{t('find_chat_title')}</h4>
+      <div className="chat-log">{turns.map((m, i) => <p key={i} className={'chat-msg ' + m.role}><b>{m.role === 'user' ? t('find_chat_you') : t('find_ai')}:</b> {m.text}</p>)}</div>
+      <form onSubmit={(e) => { e.preventDefault(); send(); }} className="chat-input">
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('find_chat_placeholder')} maxLength={2000} disabled={busy} />
+        <button disabled={busy || !q.trim()}>{t('find_chat_send')}</button>
+      </form>
+      {err && <p className="error">{err}</p>}
+    </div>
+  );
+}
+
 export function FindingCard({ f, scanId, index }: { f: Finding; scanId: number; index: number }) {
   const { t } = useLang();
   const [explanation, setExplanation] = useState<{ source: string; text: string } | null>(null);
@@ -40,6 +73,7 @@ export function FindingCard({ f, scanId, index }: { f: Finding; scanId: number; 
         </button>
         {explanation && <p className="explain"><b>{explanation.source === 'ai' ? t('find_ai') : t('find_builtin')}:</b> {explanation.text}</p>}
         {err && <p className="error">{err}</p>}
+        <FindingChat scanId={scanId} index={index} />
       </div>
     </details>
   );
