@@ -17,3 +17,6 @@ CREATE INDEX IF NOT EXISTS scans_user ON scans (user_id, id DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS one_active_scan ON scans (user_id) WHERE status IN ('queued','running');
 CREATE TABLE IF NOT EXISTS audit_log (
   id BIGSERIAL PRIMARY KEY, at TIMESTAMPTZ NOT NULL DEFAULT now(), user_id BIGINT, ip TEXT, action TEXT NOT NULL, detail TEXT);
+CREATE TABLE IF NOT EXISTS rate_limits (
+  key TEXT NOT NULL, window_start BIGINT NOT NULL, count INT NOT NULL DEFAULT 0,
+  PRIMARY KEY (key, window_start));

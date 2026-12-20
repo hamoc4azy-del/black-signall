@@ -61,7 +61,7 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
         db.all("""UPDATE scans SET status='failed', error='Interrupted before completion', finished_at=now()
             WHERE status IN ('queued','running') AND created_at < now() - interval '6 minutes'""")
     expire_stale_scans()
-    limiter, pool = security.RateLimiter(), ThreadPoolExecutor(max_workers=2)
+    limiter, pool = security.DbRateLimiter(db), ThreadPoolExecutor(max_workers=2)
     cookie = "__Host-bs_session" if cfg.production else "bs_session"
 
     def client_ip(req):

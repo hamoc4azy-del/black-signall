@@ -11,7 +11,7 @@ ORIGIN = "https://blacksignal.test"
 @pytest.fixture
 def make_app():
     d = Database(DB_URL, 1)
-    d.all("DROP TABLE IF EXISTS audit_log, scans, targets, sessions, users CASCADE"); d.close()
+    d.all("DROP TABLE IF EXISTS audit_log, scans, targets, sessions, users, rate_limits CASCADE"); d.close()
     factory = fakesite.start()
     apps = []
     def make(**over):
