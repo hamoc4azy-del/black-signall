@@ -81,7 +81,7 @@ def test_full_flow_and_isolation(app):
         if s["status"] in ("completed", "failed"): break
         time.sleep(0.2)
     assert s["status"] == "completed", s
-    assert s["result"]["summary"]["counts"]["Critical"] == 1
+    assert s["result"]["summary"]["counts"]["Critical"] == 2  # env_exposed plus the new sql_error_signature probe
     pdf = c.get(f"/api/scans/{sid}/report.pdf")
     text = "".join(p.extract_text() for p in PdfReader(io.BytesIO(pdf.content)).pages)
     assert "BLACK SIGNAL" in text and "Environment file publicly readable" in text and "topsecretvalue" not in text
