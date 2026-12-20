@@ -33,6 +33,23 @@ def run(ctx):
     hits = [n for n, rx in SECRETS if re.search(rx, body)]
     if hits:
         out.append(finding("secret_in_page", M, f"Pattern(s) matched in {r.url}: {', '.join(hits)} (value not recorded)."))
+    # Secrets often leak in bundled JS rather than the raw HTML; check a handful of
+    # same-origin scripts the home page itself loads.
+    checked = 0
+    for src in re.findall(r'<script[^>]+src=["\']([^"\']+)["\']', body, re.I)[:12]:
+        if checked >= 5:
+            break
+        url = src if src.startswith("http") else ctx.origin + (src if src.startswith("/") else "/" + src)
+        if not url.startswith(ctx.origin):
+            continue  # third-party/CDN scripts are out of scope for this check
+        try:
+            j = ctx.fetcher.request(url)
+        except FetchError:
+            continue
+        checked += 1
+        jhits = [n for n, rx in SECRETS if re.search(rx, j.text)]
+        if jhits:
+            out.append(finding("secret_in_page", M, f"Pattern(s) matched in {url}: {', '.join(jhits)} (value not recorded)."))
     if re.search(TRACES, body, re.S):
         out.append(finding("stack_trace", M, f"A stack-trace signature appears in the response from {r.url}."))
     if "<title>Index of /" in body:

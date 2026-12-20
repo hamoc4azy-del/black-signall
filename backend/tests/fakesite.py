@@ -10,7 +10,8 @@ from scanner.net import SafeFetcher
 
 HOST, PUBLIC_IP = "demo.example.com", "93.184.215.14"
 PAGE = b"""<html><body><form method=post action=/login><input type=password name=p></form>
-<script src="https://cdn.example.net/jquery-1.12.4.min.js"></script><script src="http://cdn.example.net/x.js"></script></body></html>"""
+<script src="https://cdn.example.net/jquery-1.12.4.min.js"></script><script src="http://cdn.example.net/x.js"></script>
+<script src="/app.js"></script></body></html>"""
 
 def _cert(dirpath):
     now = dt.datetime.now(dt.timezone.utc)
@@ -48,6 +49,7 @@ class Handler(BaseHTTPRequestHandler):
         body, status, ctype = PAGE, 200, "text/html"
         if self.path == "/.env": body, ctype = b"DB_PASSWORD=topsecretvalue\nAPI_KEY=abc123\n", "text/plain"
         elif self.path == "/.git/HEAD": body, ctype = b"ref: refs/heads/main\n", "text/plain"
+        elif self.path == "/app.js": body, ctype = b"const t='ghp_" + b"a" * 36 + b"';", "application/javascript"
         elif self.path == "/.well-known/black-signal.txt": body = Handler.token_line.encode()
         elif self.path != "/": body, status = b"<html>not found</html>", 404
         if self.path == "/" and Handler.meta_tag:

@@ -55,13 +55,16 @@ def test_no_finding_without_evidence():
 def test_full_scan_against_insecure_site():
     res = run_scan(fakesite.HOST, fetcher=fakesite.start()(fakesite.HOST), dns_query=fakesite.dns_query)
     ids = {f["id"] for f in res["findings"]}
-    for expected in ["env_exposed", "git_exposed", "cors_credentials", "cookie_secure", "cookie_httponly", "hsts_missing",
-                     "csp_missing", "http_no_redirect", "cert_expiring", "old_library", "mixed_content", "trace_allowed",
-                     "spf_missing", "dmarc_missing", "version_disclosure"]:
+    for expected in ["env_exposed", "git_exposed", "cors_credentials", "cors_null_origin", "cookie_secure", "cookie_httponly",
+                     "hsts_missing", "csp_missing", "http_no_redirect", "cert_expiring", "old_library", "mixed_content",
+                     "trace_allowed", "spf_missing", "dmarc_missing", "version_disclosure", "secret_in_page"]:
         assert expected in ids, (expected, res["notes"])
     assert "cert_invalid" not in ids and "phpinfo" not in ids and "server_status" not in ids
+    secret_finding = next(f for f in res["findings"] if f["id"] == "secret_in_page" and "app.js" in f["evidence"])
+    assert "GitHub token" in secret_finding["evidence"]
     blob = str(res)
     assert "topsecretvalue" not in blob and "supersecretsession" not in blob and "abc123" not in blob
+    assert "ghp_" not in blob
     assert all(f["evidence"] and f["steps"] and f["example"] and f["verification"] for f in res["findings"])
     assert res["findings"][0]["severity"] == "Critical"
     by_id = {f["id"]: f for f in res["findings"]}
@@ -74,6 +77,13 @@ def test_untrusted_certificate_is_reported():
     import os; del os.environ["SSL_CERT_FILE"]
     res = run_scan(fakesite.HOST, fetcher=factory(fakesite.HOST), dns_query=fakesite.dns_query)
     assert "cert_invalid" in {f["id"] for f in res["findings"]}
+
+def test_subdomain_takeover_detection():
+    from scanner.modules.dns import _takeover_check
+    q = lambda name, rtype: ["old-project.github.io."]
+    assert "github.io" in _takeover_check("sub.example.com", q, "<html>There isn't a GitHub Pages site here.</html>")
+    assert _takeover_check("sub.example.com", q, "<html>Welcome to my blog!</html>") is None
+    assert _takeover_check("sub.example.com", lambda n, r: [], "anything") is None
 
 def test_dns_parser():
     q = dnsclient.build_query(7, "example.com", 16)

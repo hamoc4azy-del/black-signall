@@ -5,6 +5,33 @@ def _parents(host):
     l = host.split(".")
     return [".".join(l[i:]) for i in range(len(l) - 1)]
 
+# CNAME suffix -> a short substring that provider's "nothing claimed here" page contains.
+# A dangling CNAME (pointing at one of these services but nothing provisioned
+# there any more) lets anyone sign up for that service and claim the subdomain.
+TAKEOVER_SIGNATURES = [
+ (".github.io", "there isn't a github pages site here"),
+ (".herokuapp.com", "no such app"),
+ (".s3.amazonaws.com", "nosuchbucket"), (".s3-website", "nosuchbucket"),
+ (".azurewebsites.net", "web site not found"),
+ (".netlify.app", "not found - request id"),
+ (".surge.sh", "project not found"),
+ (".wordpress.com", "do you want to register"),
+ (".zendesk.com", "help center closed"),
+ (".fastly.net", "fastly error: unknown domain"),
+]
+
+def _takeover_check(host, cname_lookup, page_text):
+    try:
+        targets = cname_lookup(host, "CNAME")
+    except DNSError:
+        return None
+    for target in targets:
+        t = target.lower().rstrip(".")
+        for suffix, sig in TAKEOVER_SIGNATURES:
+            if t.endswith(suffix) and sig in (page_text or "").lower():
+                return f"{host} CNAME -> {target}; the page body matches the '{sig}' signature a {suffix.lstrip('.')} shows for an unclaimed resource."
+    return None
+
 def run(ctx):
     out, M, host = [], "dns", ctx.host
     q = ctx.dns_query
@@ -30,6 +57,8 @@ def run(ctx):
             out.append(finding("caa_missing", M, f"CAA queries for {', '.join(_parents(base))} returned no records."))
         if not first(_parents(base), "DS")[1]:
             out.append(finding("dnssec_missing", M, f"DS queries for {', '.join(_parents(base))} returned no records."))
+        if (ev := _takeover_check(host, q, ctx.page.text)):
+            out.append(finding("subdomain_takeover_risk", M, ev, confidence="potential"))
     except DNSError as e:
         ctx.errors.append(f"DNS checks incomplete: {e}")
     return out

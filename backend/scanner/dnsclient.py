@@ -1,7 +1,7 @@
-"""Small stdlib DNS client (A/CNAME are left to the OS; this reads TXT, MX, CAA, DS)."""
+"""Small stdlib DNS client (A is left to the OS; this reads TXT, MX, CAA, DS, CNAME)."""
 import os, secrets, socket, struct
 
-TYPES = {"TXT": 16, "MX": 15, "CAA": 257, "DS": 43}
+TYPES = {"TXT": 16, "MX": 15, "CAA": 257, "DS": 43, "CNAME": 5}
 
 class DNSError(Exception): pass
 
@@ -10,6 +10,21 @@ def _skip_name(buf, i):
         n = buf[i]
         if n & 0xC0 == 0xC0: return i + 2
         if n == 0: return i + 1
+        i += n + 1
+
+def _read_name(buf, i):
+    """Read a (possibly compressed) domain name starting at i; follows pointers
+    into the rest of the message. Returns (labels, offset right after this name)."""
+    labels = []
+    while True:
+        n = buf[i]
+        if n & 0xC0 == 0xC0:
+            target = ((n & 0x3F) << 8) | buf[i + 1]
+            more, _ = _read_name(buf, target)
+            return labels + more, i + 2
+        if n == 0:
+            return labels, i + 1
+        labels.append(buf[i + 1:i + 1 + n].decode("ascii", "replace"))
         i += n + 1
 
 def build_query(qid, name, qtype):
@@ -39,6 +54,9 @@ def parse(buf, qid, qtype):
             elif t == 257:
                 n = data[1]
                 out.append(f"{data[2:2+n].decode('ascii','replace')} {data[2+n:].decode('ascii','replace')}")
+            elif t == 5:
+                labels, _ = _read_name(buf, i - ln)
+                out.append(".".join(labels))
             else:
                 out.append(data.hex())
         return out
