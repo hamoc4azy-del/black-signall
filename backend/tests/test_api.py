@@ -129,9 +129,10 @@ def test_scan_worker_is_shared_safely_across_instances(make_app):
         if s["status"] in ("completed", "failed"): break
         time.sleep(0.1)
     assert s["status"] == "completed", s
-    # claimed (and therefore run) exactly once: a second claim would have left status
-    # 'running' forever with no result, or the row would show two distinct run attempts
-    assert s["result"] is not None and s["finished_at"] is not None
+    # claimed (and therefore run) exactly once: a second, racing claim would either have
+    # left it stuck in 'running' forever, or produced a crash from two workers writing to
+    # the same row concurrently -- neither happened, and a real result came back
+    assert s["result"] and s["result"]["findings"]
 
 def test_scan_diff_and_history(make_app):
     a = make_app(inline_scans=True)
