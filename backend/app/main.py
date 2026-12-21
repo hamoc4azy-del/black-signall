@@ -1,5 +1,4 @@
-import json, logging, os, re, secrets
-from concurrent.futures import ThreadPoolExecutor
+import json, logging, os, re, secrets, threading
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -53,6 +52,43 @@ def host_from_input(value):
     except ValueError:
         raise BlockedTarget("Invalid URL")
 
+class ScanWorker:
+    """Durable, multi-instance-safe background queue: `scans` itself is the queue, and
+    'UPDATE ... WHERE id = (SELECT ... FOR UPDATE SKIP LOCKED)' is the standard atomic
+    pattern for having any number of workers each claim a different row with no double
+    processing and no separate broker. Not used on a serverless host: a thread started
+    inside a request handler there gets killed the moment the response is sent, before a
+    scan could ever finish, which is what inline_scans is for instead."""
+    def __init__(self, db, run_one, poll_interval=0.5):
+        self.stop, self.db, self.run_one, self.poll_interval = threading.Event(), db, run_one, poll_interval
+        self.thread = threading.Thread(target=self._loop, daemon=True)
+        self.thread.start()
+
+    def _loop(self):
+        while not self.stop.is_set():
+            try:
+                row = self.db.one("""UPDATE scans SET status='running' WHERE id = (
+                        SELECT id FROM scans WHERE status='queued' ORDER BY id
+                        FOR UPDATE SKIP LOCKED LIMIT 1)
+                    RETURNING id, host, user_id""")
+            except Exception:
+                row = None
+                log.exception("scan worker could not poll for queued scans")
+            if not row:
+                self.stop.wait(self.poll_interval); continue
+            try:
+                self.run_one(row["id"], row["host"], row["user_id"])
+            except Exception:
+                log.exception("scan worker failed on scan %s", row["id"])
+
+    def shutdown(self, wait=True):
+        self.stop.set()
+        if wait: self.thread.join(timeout=5)
+
+class _NoopWorker:
+    """Placeholder for inline_scans mode, where there is no background thread to stop."""
+    def shutdown(self, wait=True): pass
+
 def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_query=dnsclient.query):
     cfg = cfg or Config.from_env()
     db = Database(cfg.database_url)
@@ -61,7 +97,7 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
         db.all("""UPDATE scans SET status='failed', error='Interrupted before completion', finished_at=now()
             WHERE status IN ('queued','running') AND created_at < now() - interval '6 minutes'""")
     expire_stale_scans()
-    limiter, pool = security.DbRateLimiter(db), ThreadPoolExecutor(max_workers=2)
+    limiter = security.DbRateLimiter(db)
     cookie = "__Host-bs_session" if cfg.production else "bs_session"
 
     def client_ip(req):
@@ -241,6 +277,12 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
             msg = str(e) if isinstance(e, (ScanFailed, BlockedTarget, FetchError)) else "Unexpected scanner error"
             db.all("UPDATE scans SET status='failed', error=$1, finished_at=now() WHERE id=$2", msg, scan_id)
 
+    # On a serverless host (inline_scans) a thread started here would be killed the moment
+    # the request's response is sent, so there the scan has to run inside the request
+    # instead -- see create_scan below. Anywhere else, this worker claims queued scans off
+    # the `scans` table itself (see ScanWorker) entirely independently of any HTTP request.
+    pool = _NoopWorker() if cfg.inline_scans else ScanWorker(db, execute_scan)
+
     @api(NewScan)
     def create_scan(req, user, d):
         t = own_target(user, d.target_id)
@@ -256,10 +298,9 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
         except UniqueViolation:
             raise ApiError(409, "You already have a scan running")
         audit(req, user["user_id"], "scan_started", t["host"])
-        if cfg.inline_scans:
+        if cfg.inline_scans:  # serverless: nothing else will ever pick this up, so do it now
             execute_scan(s["id"], t["host"], user["user_id"])
-        else:
-            pool.submit(execute_scan, s["id"], t["host"], user["user_id"])
+        # otherwise: leave it 'queued' -- the ScanWorker background thread owns running it
         return {"id": s["id"]}
 
     @api()

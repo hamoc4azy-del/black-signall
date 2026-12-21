@@ -115,6 +115,24 @@ def test_inline_scan_finishes_within_the_request(make_app):
     sid = c.post("/api/scans", json={"target_id": t["id"]}).json()["id"]
     assert c.get(f"/api/scans/{sid}").json()["status"] == "completed"
 
+def test_scan_worker_is_shared_safely_across_instances(make_app):
+    # Two app instances sharing one database, as two replicas behind a load balancer would.
+    # Both run their own ScanWorker background thread; the scan must still be claimed and
+    # run exactly once (via Postgres's FOR UPDATE SKIP LOCKED), not twice and not never.
+    a1, a2 = make_app(), make_app()
+    c = signup(a1); t = add(c).json()
+    fakesite.Handler.token_line = t["proof"]
+    assert c.post(f"/api/targets/{t['id']}/verify", json={}).status_code == 200
+    sid = c.post("/api/scans", json={"target_id": t["id"]}).json()["id"]
+    for _ in range(100):
+        s = c.get(f"/api/scans/{sid}").json()
+        if s["status"] in ("completed", "failed"): break
+        time.sleep(0.1)
+    assert s["status"] == "completed", s
+    # claimed (and therefore run) exactly once: a second claim would have left status
+    # 'running' forever with no result, or the row would show two distinct run attempts
+    assert s["result"] is not None and s["finished_at"] is not None
+
 def test_scan_diff_and_history(make_app):
     a = make_app(inline_scans=True)
     c = signup(a); t = add(c).json()

@@ -15,10 +15,13 @@ Passive vulnerability assessment for websites you own or are authorized to test.
 3. Deployments > latest > Redeploy. Then open `/healthz`.
 4. Register, then add `ALLOW_REGISTRATION=false` in Settings > Environment Variables and redeploy.
 
-On Vercel a scan runs inside the request, so the page waits for it. Vercel's Hobby plan is for
-non-commercial use.
+On Vercel a scan runs inside the request, so the page waits for it (a serverless function has
+nowhere to keep running work once the response is sent). **Vercel's Hobby plan is for
+non-commercial use only** -- its own Terms of Service prohibit using it for a paid product or a
+business. If this is going to be sold, run it on Render or your own server instead (below), both
+of which are fine for commercial use and also get the real background queue described there.
 
-## Deploy on Render (public HTTPS URL)
+## Deploy on Render (public HTTPS URL) -- recommended for commercial use
 1. Put this folder's contents in a GitHub repository.
 2. In Render: New > Blueprint > choose the repository. It creates the web service and database together.
 3. The free database expires after 30 days. Upgrade it in the dashboard to keep your data.
@@ -26,6 +29,12 @@ non-commercial use.
 5. Check the `audit_log.ip` column shows your real address. If it shows a proxy address, raise `TRUSTED_PROXY_HOPS`.
 
 Free web services sleep when idle, so the first request after a pause is slow. A paid instance avoids that.
+
+Here (and on your own server below), scans run on a real background queue instead of inside the
+request: a scan is inserted as `status='queued'` and a worker thread already running inside the
+same process claims it with `UPDATE ... WHERE id = (SELECT ... FOR UPDATE SKIP LOCKED)` -- an
+atomic, Postgres-native dequeue. Running more than one instance is safe: each claims a different
+row, never the same one twice, with no separate queue service to run or pay for.
 
 ## Deploy on your own server (Docker Compose, automatic HTTPS)
 Point a domain at the server, `cp .env.example .env`, fill it in (long random database password,
