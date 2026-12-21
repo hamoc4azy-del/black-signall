@@ -8,7 +8,15 @@ export interface Scan { id: number; host: string; status: 'queued' | 'running' |
   result?: { findings: Finding[]; summary: Summary; notes: string[]; modules_completed: string[]; tls: Record<string, string | number>; resolved?: Finding[] } | null; }
 export interface Target { id: number; host: string; verified: boolean; method: string | null; txt_name: string; proof: string; file_url: string; meta_tag: string; }
 export interface HistoryEntry { id: number; status: string; created_at: string; finished_at: string | null; summary?: Summary | null; }
-export interface User { email: string; csrf: string; }
+export interface User { email: string; csrf: string; role?: 'user' | 'admin'; }
+export interface AdminStats {
+  users: number; targets: number; scans: number;
+  scans_by_status: Record<string, number>; scans_last_7d: number;
+}
+export interface AdminUser {
+  id: number; email: string; role: 'user' | 'admin'; created_at: string;
+  targets: number; scans: number;
+}
 
 let csrf = '';
 export const setCsrf = (t: string) => { csrf = t; };

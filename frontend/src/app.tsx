@@ -135,6 +135,34 @@ function History({ id }: { id: number }) {
   </>);
 }
 
+function Admin() {
+  const { t } = useLang();
+  const stats = useData<import('./api').AdminStats>('/admin/stats');
+  const users = useData<import('./api').AdminUser[]>('/admin/users');
+  if (!stats.data || !users.data) return <p className={stats.err || users.err ? 'error' : 'muted'}>{stats.err || users.err || t('dash_loading')}</p>;
+  const s = stats.data;
+  return (<>
+    <h1>{t('admin_title')}</h1>
+    <section className="card overview">
+      <div className="stat"><b>{s.users}</b><span>{t('admin_users')}</span></div>
+      <div className="stat"><b>{s.targets}</b><span>{t('admin_targets')}</span></div>
+      <div className="stat"><b>{s.scans}</b><span>{t('admin_scans')}</span></div>
+      <div className="stat"><b>{s.scans_last_7d}</b><span>{t('admin_scans_7d')}</span></div>
+    </section>
+    <h2>{t('admin_by_status')}</h2>
+    <ul className="rows">{Object.entries(s.scans_by_status).map(([status, n]) => (
+      <li key={status}><span className="title">{status}</span><span className="status">{n}</span></li>))}
+    </ul>
+    <h2>{t('admin_users')}</h2>
+    <ul className="rows">{users.data.map((u) => (
+      <li key={u.id}>
+        <span className="title">{u.email}{u.role === 'admin' && <span className="tag confirmed">{t('admin_role_admin')}</span>}</span>
+        <span className="status">{new Date(u.created_at).toLocaleDateString()} &middot; {u.targets} {t('admin_targets')} &middot; {u.scans} {t('admin_scans')}</span>
+      </li>))}
+    </ul>
+  </>);
+}
+
 function Report({ id }: { id: number }) {
   const { t } = useLang();
   const [scan, setScan] = useState<Scan | null>(null); const [err, setErr] = useState('');
@@ -195,11 +223,12 @@ function AppInner() {
         <nav>
           <a href="#dashboard" aria-current={route === 'dashboard' ? 'page' : undefined}>{t('nav_dashboard')}</a>
           <a href="#targets" aria-current={route === 'targets' ? 'page' : undefined}>{t('nav_targets')}</a>
+          {user.role === 'admin' && <a href="#admin" aria-current={route === 'admin' ? 'page' : undefined}>{t('nav_admin')}</a>}
           <button className="link" onClick={() => api('/logout', 'POST').finally(() => { setUser(null); location.hash = ''; })}>{t('nav_signout')}</button>
           <LangToggle />
         </nav>
       </header>
-      <main>{scanId ? <Report id={Number(scanId)} /> : historyId ? <History id={Number(historyId)} /> : route === 'targets' ? <Targets /> : PAGES.includes(route) ? <Page route={route} site={site} /> : <><Dashboard /><AdSlot site={site} /></>}</main>
+      <main>{scanId ? <Report id={Number(scanId)} /> : historyId ? <History id={Number(historyId)} /> : route === 'targets' ? <Targets /> : route === 'admin' && user.role === 'admin' ? <Admin /> : PAGES.includes(route) ? <Page route={route} site={site} /> : <><Dashboard /><AdSlot site={site} /></>}</main>
       <Footer />
     </div>
   );

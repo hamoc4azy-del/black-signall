@@ -5,7 +5,7 @@ export type Lang = 'en' | 'ar';
 const DICT: Record<Lang, Record<string, string>> = {
   en: {
     tagline: 'Discover. Analyze. Secure.', scanOnly: 'Scan only websites you own or are explicitly authorized to test.',
-    nav_dashboard: 'Dashboard', nav_targets: 'Targets', nav_signout: 'Sign out', nav_about: 'About', nav_signin: 'Sign in',
+    nav_dashboard: 'Dashboard', nav_targets: 'Targets', nav_admin: 'Admin', nav_signout: 'Sign out', nav_about: 'About', nav_signin: 'Sign in',
     auth_signin: 'Sign in', auth_register: 'Create account', auth_email: 'Email', auth_password: 'Password',
     auth_pw_hint: 'At least 12 characters.', auth_wait: 'Please wait…',
     auth_need_account: 'Need an account? Register', auth_have_account: 'Have an account? Sign in',
@@ -69,6 +69,8 @@ const DICT: Record<Lang, Record<string, string>> = {
     find_autofix: 'Ready-to-paste fix by platform',
     find_chat_open: 'Ask about this finding', find_chat_title: 'AI security chat', find_chat_you: 'You',
     find_chat_placeholder: 'Ask a follow-up question…', find_chat_send: 'Send',
+    admin_title: 'Admin', admin_users: 'Users', admin_targets: 'Targets', admin_scans: 'Scans',
+    admin_scans_7d: 'Scans (7 days)', admin_by_status: 'Scans by status', admin_role_admin: 'Admin',
     rpt_download: 'Download PDF', rpt_scanning: 'Scanning', rpt_loading: 'Loading…',
     rpt_summary_1: 'confirmed,', rpt_summary_2: 'potential. The score is a rough heuristic. These are passive checks of the home page and a few fixed paths, so a clean result does not prove a site is secure.',
     rpt_failed: 'Scan failed:',
@@ -78,7 +80,7 @@ const DICT: Record<Lang, Record<string, string>> = {
   },
   ar: {
     tagline: 'اكتشف. حلّل. أمّن.', scanOnly: 'افحص فقط المواقع التي تملكها أو لديك تصريح صريح بفحصها.',
-    nav_dashboard: 'لوحة التحكم', nav_targets: 'الأهداف', nav_signout: 'تسجيل الخروج', nav_about: 'من نحن', nav_signin: 'تسجيل الدخول',
+    nav_dashboard: 'لوحة التحكم', nav_targets: 'الأهداف', nav_admin: 'الإدارة', nav_signout: 'تسجيل الخروج', nav_about: 'من نحن', nav_signin: 'تسجيل الدخول',
     auth_signin: 'تسجيل الدخول', auth_register: 'إنشاء حساب', auth_email: 'البريد الإلكتروني', auth_password: 'كلمة المرور',
     auth_pw_hint: '12 حرفًا على الأقل.', auth_wait: 'جارٍ المعالجة…',
     auth_need_account: 'ليس لديك حساب؟ سجّل', auth_have_account: 'لديك حساب؟ سجّل الدخول',
@@ -142,6 +144,8 @@ const DICT: Record<Lang, Record<string, string>> = {
     find_autofix: 'إصلاح جاهز للّصق حسب المنصة',
     find_chat_open: 'اسأل عن هذه النتيجة', find_chat_title: 'محادثة أمان بالذكاء الاصطناعي', find_chat_you: 'أنت',
     find_chat_placeholder: 'اكتب سؤالك هنا…', find_chat_send: 'إرسال',
+    admin_title: 'الإدارة', admin_users: 'المستخدمون', admin_targets: 'الأهداف', admin_scans: 'الفحوصات',
+    admin_scans_7d: 'فحوصات (٧ أيام)', admin_by_status: 'الفحوصات حسب الحالة', admin_role_admin: 'مسؤول',
     rpt_download: 'تحميل PDF', rpt_scanning: 'جارٍ فحص', rpt_loading: 'جارٍ التحميل…',
     rpt_summary_1: 'مؤكدة،', rpt_summary_2: 'محتملة. الدرجة مجرد تقدير تقريبي. هذه فحوصات سلبية للصفحة الرئيسية وبعض المسارات الثابتة، فنتيجة نظيفة لا تثبت أن الموقع آمن.',
     rpt_failed: 'فشل الفحص:',

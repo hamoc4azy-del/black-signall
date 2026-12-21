@@ -135,6 +135,32 @@ def test_scan_diff_and_history(make_app):
     assert [h["id"] for h in hist] == [sid1, sid2]
     assert all(h["status"] == "completed" and h["summary"] for h in hist)
 
+def test_admin_rbac(make_app):
+    app = make_app(admin_emails=frozenset({"root@example.com"}))
+    admin = signup(app, "root@example.com")
+    plain = signup(app, "nobody@example.com")
+    assert admin.get("/api/me").json()["role"] == "admin"
+    assert plain.get("/api/me").json()["role"] == "user"
+    # a plain user is refused, not merely redirected -- 403, not a silent empty result
+    assert plain.get("/api/admin/stats").status_code == 403
+    assert plain.get("/api/admin/users").status_code == 403
+    stats = admin.get("/api/admin/stats").json()
+    assert stats["users"] == 2 and stats["targets"] == 0 and stats["scans"] == 0
+    users = admin.get("/api/admin/users").json()
+    assert {u["email"] for u in users} == {"root@example.com", "nobody@example.com"}
+    assert next(u for u in users if u["email"] == "root@example.com")["role"] == "admin"
+
+def test_admin_role_granted_retroactively_on_login(make_app):
+    # the account existed before its email was added to ADMIN_EMAILS -- login should still
+    # promote it, not require a fresh signup
+    app = make_app()  # no admin_emails yet
+    c = signup(app, "later-admin@example.com")
+    assert c.get("/api/me").json()["role"] == "user"
+    app.state.cfg.admin_emails = frozenset({"later-admin@example.com"})
+    c2 = client(app)
+    r = c2.post("/api/login", json={"email": "later-admin@example.com", "password": "correct horse battery"})
+    assert r.json()["role"] == "admin"
+
 def test_vercel_environment_settings(monkeypatch):
     from app.config import Config
     for k in ("PUBLIC_ORIGIN", "RENDER_EXTERNAL_URL", "APP_ENV", "TRUSTED_PROXY_HOPS"):

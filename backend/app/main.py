@@ -81,7 +81,10 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
         if not tok or "\0" in tok or len(tok) > 100: return None
         return db.one("""UPDATE sessions s SET last_seen=now() FROM users u WHERE s.token_hash=$1 AND u.id=s.user_id
             AND s.last_seen > now() - interval '2 hours' AND s.created_at > now() - interval '24 hours'
-            RETURNING s.user_id, s.csrf, s.token_hash, u.email""", security.token_hash(tok))
+            RETURNING s.user_id, s.csrf, s.token_hash, u.email, u.role""", security.token_hash(tok))
+
+    def require_admin(user):
+        if user["role"] != "admin": raise ApiError(403, "Admin access required")
 
     def api(model=None, auth=True):
         """Common gate: rate limit, origin + content type, session, CSRF, validation."""
@@ -126,11 +129,11 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
         if v > 2**62: raise ApiError(404, "Not found")
         return v
 
-    def start_session(req, user_id, email):
+    def start_session(req, user_id, email, role="user"):
         tok, csrf = security.new_token(), security.new_token()
         db.all("DELETE FROM sessions WHERE last_seen < now() - interval '2 hours'")
         db.all("INSERT INTO sessions (token_hash, user_id, csrf) VALUES ($1,$2,$3)", security.token_hash(tok), user_id, csrf)
-        resp = JSONResponse({"email": email, "csrf": csrf})
+        resp = JSONResponse({"email": email, "csrf": csrf, "role": role})
         resp.set_cookie(cookie, tok, max_age=86400, httponly=True, secure=cfg.production, samesite="strict", path="/")
         return resp
 
@@ -141,12 +144,14 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
         email = d.email.strip().lower()
         if not re.fullmatch(r"[^@\s\x00-\x1f]+@[^@\s\x00-\x1f]+\.[a-z]{2,}", email): raise ApiError(422, "Enter a valid email")
         if len(d.password) < 12: raise ApiError(422, "Password must be at least 12 characters")
+        role = "admin" if email in cfg.admin_emails else "user"
         try:
-            u = db.one("INSERT INTO users (email, password_hash) VALUES ($1,$2) RETURNING id", email, security.hash_password(d.password))
+            u = db.one("INSERT INTO users (email, password_hash, role) VALUES ($1,$2,$3) RETURNING id",
+                       email, security.hash_password(d.password), role)
         except UniqueViolation:
             raise ApiError(409, "Could not create that account")
         audit(req, u["id"], "register")
-        return start_session(req, u["id"], email)
+        return start_session(req, u["id"], email, role)
 
     @api(Credentials, auth=False)
     def login(req, _, d):
@@ -154,12 +159,15 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
         if "\0" in email: raise ApiError(422, "Invalid input")
         limit(f"login-ip:{client_ip(req)}", 20, 900)
         limit(f"login-acct:{email}", 8, 900)
-        u = db.one("SELECT id, password_hash FROM users WHERE email=$1", email)
+        u = db.one("SELECT id, password_hash, role FROM users WHERE email=$1", email)
         if not security.verify_password(d.password, u["password_hash"] if u else None):
             audit(req, u["id"] if u else None, "login_failed")
             raise ApiError(401, "Wrong email or password")
+        role = u["role"]
+        if email in cfg.admin_emails and role != "admin":  # ADMIN_EMAILS added after this account existed
+            db.all("UPDATE users SET role='admin' WHERE id=$1", u["id"]); role = "admin"
         audit(req, u["id"], "login")
-        return start_session(req, u["id"], email)
+        return start_session(req, u["id"], email, role)
 
     @api()
     def logout(req, user, _):
@@ -169,7 +177,7 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
         return resp
 
     @api()
-    def me(req, user, _): return {"email": user["email"], "csrf": user["csrf"]}
+    def me(req, user, _): return {"email": user["email"], "csrf": user["csrf"], "role": user["role"]}
 
     def target_view(t):
         return {"id": t["id"], "host": t["host"], "verified": bool(t["verified_at"]), "method": t["method"],
@@ -300,6 +308,24 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
         limit(f"ai-chat:{user['user_id']}", 30, 3600)
         return chat(findings[i], cfg, [t.model_dump() for t in data.history], data.question)
 
+    @api()
+    def admin_stats(req, user, _):
+        require_admin(user)
+        by_status = db.all("SELECT status, count(*) AS n FROM scans GROUP BY status")
+        return {"users": db.one("SELECT count(*) AS n FROM users")["n"],
+                "targets": db.one("SELECT count(*) AS n FROM targets")["n"],
+                "scans": sum(r["n"] for r in by_status),
+                "scans_by_status": {r["status"]: r["n"] for r in by_status},
+                "scans_last_7d": db.one("SELECT count(*) AS n FROM scans WHERE created_at > now() - interval '7 days'")["n"]}
+
+    @api()
+    def admin_users(req, user, _):
+        require_admin(user)
+        return db.all("""SELECT u.id, u.email, u.role, u.created_at,
+                                 (SELECT count(*) FROM targets t WHERE t.user_id = u.id) AS targets,
+                                 (SELECT count(*) FROM scans s WHERE s.user_id = u.id) AS scans
+                          FROM users u ORDER BY u.id""")
+
     async def health(req):
         try:
             await run_in_threadpool(db.one, "SELECT 1 AS ok")
@@ -335,12 +361,13 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
         Route("/api/scans/{id:int}", get_scan), Route("/api/scans/{id:int}/report.pdf", scan_pdf),
         Route("/api/scans/{id:int}/findings/{index:int}/explain", explain_finding),
         Route("/api/scans/{id:int}/findings/{index:int}/chat", chat_finding, methods=["POST"]),
+        Route("/api/admin/stats", admin_stats), Route("/api/admin/users", admin_users),
         Route("/.well-known/black-signal.txt", ownership_file),
         Route("/api/config", site_config), Route("/ads.txt", ads_txt),
         Route("/", index), Mount("/static", StaticFiles(directory=static, check_dir=False))]
 
     app = Starlette(routes=routes)
-    app.state.db, app.state.pool = db, pool
+    app.state.db, app.state.pool, app.state.cfg = db, pool, cfg
 
     csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
     if cfg.adsense_client:  # widen only while approved ads are switched on

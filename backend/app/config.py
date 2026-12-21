@@ -14,6 +14,7 @@ class Config:
     adsense_client: str = ""   # only set when ads are approved and enabled
     adsense_slot: str = ""
     inline_scans: bool = False  # serverless hosts stop background work after the response
+    admin_emails: frozenset = frozenset()  # granted the admin role on register/login; see ADMIN_EMAILS
 
     @classmethod
     def from_env(cls):
@@ -36,4 +37,5 @@ class Config:
         client, slot = e.get("ADSENSE_CLIENT", "").strip(), e.get("ADSENSE_SLOT", "").strip()
         if e.get("ADS_ENABLED") == "true" and re.fullmatch(r"ca-pub-\d{10,20}", client) and re.fullmatch(r"\d{6,20}", slot):
             cfg.adsense_client, cfg.adsense_slot = client, slot
+        cfg.admin_emails = frozenset(a.strip().lower() for a in e.get("ADMIN_EMAILS", "").split(",") if a.strip())
         return cfg
