@@ -16,9 +16,12 @@ log = logging.getLogger("blacksignal")
 def check_url(url, timeout=10):
     """A plain HTTPS GET against our own health endpoint -- not SafeFetcher, which exists to
     guard against SSRF when fetching a URL *supplied by a user*; this URL is our own
-    deployment's fixed public origin, configured by whoever runs this, not user input."""
+    deployment's fixed public origin, configured by whoever runs this, not user input. Still
+    checked here rather than trusted blindly, so only http(s) is ever actually opened."""
+    if not url.startswith(("https://", "http://")):
+        return False, "refusing non-http(s) URL"
     try:
-        with urlopen(url, timeout=timeout) as r:
+        with urlopen(url, timeout=timeout) as r:  # nosec B310 -- scheme checked just above
             return 200 <= r.status < 300, f"status {r.status}"
     except (URLError, OSError, ValueError) as e:
         return False, str(e)
@@ -46,7 +49,9 @@ class Alerter:
             url = f"https://api.telegram.org/bot{self.cfg.telegram_bot_token}/sendMessage"
             payload = json.dumps({"chat_id": self.cfg.telegram_chat_id, "text": f"{subject}\n\n{body}"[:4000]}).encode()
             req = Request(url, data=payload, headers={"Content-Type": "application/json"})
-            with urlopen(req, timeout=10) as r:
+            # URL is the fixed https Telegram API constant above with our own bot token
+            # interpolated, so no file: or custom scheme is possible.
+            with urlopen(req, timeout=10) as r:  # nosec B310
                 return 200 <= r.status < 300
         except (URLError, OSError, ValueError):
             log.exception("telegram alert failed")
