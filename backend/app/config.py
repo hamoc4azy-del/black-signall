@@ -1,5 +1,25 @@
 import os, re
 from dataclasses import dataclass
+from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
+
+_NO_TLS_NEEDED = {"db", "localhost", "127.0.0.1"}  # "db" matches docker-compose.yml's service
+# name: traffic to it never leaves the "internal: true" Docker network in the first place.
+
+def _require_tls(url):
+    """Defense in depth: in production, never connect to Postgres without TLS, even if
+    whoever set DATABASE_URL forgot sslmode -- a hosted provider (Neon, Render) already
+    defaults to this, but a self-hosted database on a reachable host might not. Leaves an
+    explicit, stronger sslmode (verify-full, etc.) alone; only fills in the gap when
+    nothing was set. Skipped for the docker-compose/local-Postgres case above, where the
+    traffic never reaches a network TLS would protect against."""
+    p = urlsplit(url)
+    if p.hostname in _NO_TLS_NEEDED:
+        return url
+    q = dict(parse_qsl(p.query))
+    if "sslmode" not in q:
+        q["sslmode"] = "require"
+        p = p._replace(query=urlencode(q))
+    return urlunsplit(p)
 
 @dataclass
 class Config:
@@ -28,7 +48,8 @@ class Config:
                   or (f"https://{vercel_host}" if vercel_host else "")).rstrip("/")
         if prod and not origin.startswith("https://"):
             raise SystemExit("PUBLIC_ORIGIN must be an https:// URL in production")
-        cfg = cls(e["DATABASE_URL"], prod, origin, e.get("ALLOW_REGISTRATION", "true") == "true",
+        db_url = _require_tls(e["DATABASE_URL"]) if prod else e["DATABASE_URL"]
+        cfg = cls(db_url, prod, origin, e.get("ALLOW_REGISTRATION", "true") == "true",
                    int(e.get("TRUSTED_PROXY_HOPS", "1" if vercel else "0")), e.get("ANTHROPIC_API_KEY", ""),
                    e.get("AI_MODEL", "claude-haiku-5-5"), inline_scans=vercel)
         # Ads stay off unless ADS_ENABLED=true AND both ids are well-formed (they end up in HTML and CSP).

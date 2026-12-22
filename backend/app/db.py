@@ -13,6 +13,11 @@ def _connect(url):
     c = psycopg.connect(url, autocommit=True, row_factory=dict_row, prepare_threshold=None, connect_timeout=10)
     for t in ("timestamptz", "timestamp", "date"):
         c.adapters.register_loader(t, TextLoader)  # keep timestamps JSON friendly
+    # Defense in depth at the connection level, in case a bug or an unusual input ever
+    # produces a pathological query: no single statement runs more than 15s, and no
+    # connection sits inside an open transaction doing nothing (which would otherwise
+    # hold locks and a pool slot indefinitely).
+    c.execute("SET statement_timeout = 15000; SET idle_in_transaction_session_timeout = 15000")
     return c
 
 class Database:

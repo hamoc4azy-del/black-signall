@@ -190,6 +190,32 @@ def test_vercel_environment_settings(monkeypatch):
     cfg = Config.from_env()
     assert cfg.public_origin == "https://demo.vercel.app" and cfg.proxy_hops == 1 and cfg.inline_scans
 
+def test_database_url_gets_tls_enforced_in_production(monkeypatch):
+    from app.config import Config
+    for k in ("PUBLIC_ORIGIN", "RENDER_EXTERNAL_URL", "APP_ENV", "TRUSTED_PROXY_HOPS"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("PUBLIC_ORIGIN", "https://example.com")
+    # A hosted DB host with no sslmode set: we fill it in rather than connect in the clear.
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@ep-xyz.neon.tech/d")
+    assert Config.from_env().database_url == "postgresql://u:p@ep-xyz.neon.tech/d?sslmode=require"
+    # An explicit, stronger sslmode is left untouched rather than downgraded.
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@ep-xyz.neon.tech/d?sslmode=verify-full")
+    assert Config.from_env().database_url == "postgresql://u:p@ep-xyz.neon.tech/d?sslmode=verify-full"
+
+def test_database_url_tls_exempt_for_local_and_dev(monkeypatch):
+    from app.config import Config
+    for k in ("PUBLIC_ORIGIN", "RENDER_EXTERNAL_URL", "TRUSTED_PROXY_HOPS"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("PUBLIC_ORIGIN", "https://example.com")
+    # docker-compose's internal "db" host, and localhost, never leave a network TLS would protect.
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://blacksignal:pw@db:5432/blacksignal")
+    assert Config.from_env().database_url == "postgresql://blacksignal:pw@db:5432/blacksignal"
+    # In local development (APP_ENV=development) we don't rewrite the URL at all.
+    monkeypatch.setenv("APP_ENV", "development")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@ep-xyz.neon.tech/d")
+    assert Config.from_env().database_url == "postgresql://u:p@ep-xyz.neon.tech/d"
+
 def test_ownership_file_only_serves_configured_value(app, monkeypatch):
     c = client(app)
     monkeypatch.delenv("OWNERSHIP_PROOF", raising=False)

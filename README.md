@@ -40,6 +40,23 @@ row, never the same one twice, with no separate queue service to run or pay for.
 Point a domain at the server, `cp .env.example .env`, fill it in (long random database password,
 letters and digits only), then `docker compose up -d --build`.
 
+## Database hardening
+- **TLS in transit**: in production, `DATABASE_URL` is rewritten to add `?sslmode=require` if it
+  isn't already set, so the app never connects to Postgres in the clear even if whoever set the
+  variable forgot it. Hosted providers (Neon, Render) already default to this; it matters most for
+  a self-hosted database reachable over a real network. Skipped for the Docker Compose `db` service
+  and `localhost`, since that traffic never leaves the container's own internal network.
+- **Runaway queries and stuck connections**: every connection sets a 15-second `statement_timeout`
+  and a 15-second `idle_in_transaction_session_timeout`, so a pathological query or a connection
+  stuck mid-transaction can't hold a pool slot (or locks) forever.
+- **Container-level**: the Docker Compose `db` service now also drops all Linux capabilities except
+  the handful Postgres' own startup needs (`CHOWN`, `SETUID`, `SETGID`, `DAC_OVERRIDE`, `FOWNER`),
+  sets `no-new-privileges`, and caps memory/process count -- matching the hardening the `app`
+  service already had.
+- **Least privilege (recommended, not automated)**: for a self-managed Postgres instance, create a
+  dedicated role for this app with privileges only on its own schema (no `SUPERUSER`, no access to
+  other databases) rather than using the server's admin account.
+
 ## Test locally
 `pip install -r backend/requirements-dev.txt`, provide PostgreSQL at `TEST_DATABASE_URL`,
 then `cd backend && python -m pytest`. Frontend: `cd frontend && npm install && npm test`.
