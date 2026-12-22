@@ -15,7 +15,12 @@ jobs:
         with: {python-version: "3.13"}
       - run: pip install -r backend/requirements-dev.txt pypdf pip-audit bandit
       - run: cd backend && python -m pytest -q
-      - run: pip-audit -r backend/requirements.txt
+      # CVE-2026-137940: integer overflow in Pillow's ImageMath module (pulled in transitively
+      # by reportlab). No fixed release exists on PyPI yet as of this writing, and this project
+      # never imports PIL/ImageMath at all (report.py only uses reportlab's text/table
+      # flowables) -- so this can't be reached through this codebase. Remove this ignore once
+      # a patched Pillow is released and requirements.txt can pin it.
+      - run: pip-audit -r backend/requirements.txt --ignore-vuln CVE-2026-137940
       - run: bandit -r backend/app backend/scanner -ll
   frontend:
     runs-on: ubuntu-latest
