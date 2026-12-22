@@ -12,6 +12,13 @@ every other HTTP method, so there is no path from here to an actual exploit.
 Every finding here is reported with confidence="potential": a reflected marker or an
 error signature is strong *evidence*, not proof the issue is exploitable, and the
 catalog text for both says so explicitly and tells the reader what manual check to run.
+
+Two more checks below (IDOR and SSRF) are pattern-only, over links already on the page --
+no probe, no extra request. Properly testing either one needs something this scanner
+deliberately does not have: a second real user account to test object ownership across
+(IDOR), or an outbound callback listener that would mean routing the target's traffic to a
+third party by default (SSRF). So these two only flag a *risk surface* worth a human
+looking at, never a claim that the bug is present.
 """
 import re, secrets
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
@@ -29,6 +36,42 @@ SQL_ERROR_SIGNS = [
     r"ORA-\d{5}", r"Oracle[- ]error", r"Microsoft OLE DB Provider for ODBC Drivers",
 ]
 _SQL_RE = re.compile("|".join(SQL_ERROR_SIGNS), re.I)
+
+# IDOR and SSRF, unlike the two checks above, need either a second authenticated account or
+# an outbound callback listener to actually test -- neither of which this scanner has or
+# should build (a listener would mean sending the target's responses to a third party by
+# default). So these two are pure pattern matches over links already on the page, with no
+# extra requests and no probe: a risk *surface*, reported at confidence="potential" with
+# catalog text that says plainly a manual test is needed, never a claim the bug is present.
+_IDOR_RE = re.compile(r'[?&](?:id|uid|user_id|account_id|order_id|invoice_id|doc(?:ument)?_id|'
+                      r'file_id|customer_id|record_id)=(\d+)\b', re.I)
+_SSRF_PARAM_NAMES = {"url", "uri", "link", "target", "dest", "destination", "redirect", "next",
+                     "return", "continue", "callback", "webhook", "feed", "src", "path", "image",
+                     "img", "file", "download", "proxy", "fetch", "out", "endpoint"}
+
+
+def _risk_surface_findings(ctx):
+    out, idor_ev, ssrf_ev = [], None, None
+    for m in re.finditer(r'<a\b[^>]+href=["\']([^"\']+)["\']', ctx.page.text, re.I):
+        href = m.group(1)
+        if idor_ev is None and _IDOR_RE.search(href):
+            idor_ev = href
+        if ssrf_ev is None:
+            try:
+                qs = parse_qsl(urlsplit(urljoin(ctx.page.url, href)).query, keep_blank_values=True)
+            except ValueError:
+                qs = []
+            if any(k.lower() in _SSRF_PARAM_NAMES for k, _ in qs):
+                ssrf_ev = href
+        if idor_ev and ssrf_ev:
+            break
+    if idor_ev:
+        out.append(finding("idor_risk_surface", "active",
+            f"Link with a plain, sequential-looking numeric identifier: {idor_ev}", confidence="potential"))
+    if ssrf_ev:
+        out.append(finding("ssrf_risk_surface", "active",
+            f"Link with a parameter name commonly used to pass a server-fetched URL: {ssrf_ev}", confidence="potential"))
+    return out
 
 
 def _query_links(ctx):
@@ -103,4 +146,6 @@ def run(ctx):
                     f"GET {url} with '{name}' set to a single quote produced a database error message "
                     f"that the identical request without the quote did not.", confidence="potential"))
                 sqli_found = True
+
+    out.extend(_risk_surface_findings(ctx))
     return out

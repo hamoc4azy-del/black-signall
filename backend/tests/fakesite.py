@@ -12,6 +12,8 @@ from scanner.net import SafeFetcher
 HOST, PUBLIC_IP = "demo.example.com", "93.184.215.14"
 PAGE = b"""<html><body><form method=post action=/login><input type=password name=p></form>
 <a href="/search?q=hello">search</a>
+<a href="/order?id=42">order</a>
+<a href="/fetch?url=https://example.com/x">fetch</a>
 <script src="https://cdn.example.net/jquery-1.12.4.min.js"></script><script src="http://cdn.example.net/x.js"></script>
 <script src="/app.js"></script></body></html>"""
 

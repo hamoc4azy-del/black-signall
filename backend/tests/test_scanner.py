@@ -58,7 +58,7 @@ def test_full_scan_against_insecure_site():
     for expected in ["env_exposed", "git_exposed", "cors_credentials", "cors_null_origin", "cookie_secure", "cookie_httponly",
                      "hsts_missing", "csp_missing", "http_no_redirect", "cert_expiring", "old_library", "mixed_content",
                      "trace_allowed", "spf_missing", "dmarc_missing", "version_disclosure", "secret_in_page",
-                     "reflected_input_unescaped", "sql_error_signature"]:
+                     "reflected_input_unescaped", "sql_error_signature", "idor_risk_surface", "ssrf_risk_surface"]:
         assert expected in ids, (expected, res["notes"])
     assert "cert_invalid" not in ids and "phpinfo" not in ids and "server_status" not in ids
     secret_finding = next(f for f in res["findings"] if f["id"] == "secret_in_page" and "app.js" in f["evidence"])
@@ -68,6 +68,10 @@ def test_full_scan_against_insecure_site():
     assert "/search" in by_id_early["reflected_input_unescaped"]["evidence"]
     assert by_id_early["sql_error_signature"]["confidence"] == "potential"
     assert "/search" in by_id_early["sql_error_signature"]["evidence"]
+    assert by_id_early["idor_risk_surface"]["confidence"] == "potential"
+    assert "/order?id=42" in by_id_early["idor_risk_surface"]["evidence"]
+    assert by_id_early["ssrf_risk_surface"]["confidence"] == "potential"
+    assert "/fetch?url=" in by_id_early["ssrf_risk_surface"]["evidence"]
     blob = str(res)
     assert "topsecretvalue" not in blob and "supersecretsession" not in blob and "abc123" not in blob
     assert "ghp_" not in blob

@@ -122,6 +122,30 @@ CATALOG = {
    "Use your database driver's parameterized query API (e.g. psycopg's %s placeholders, or an ORM) instead of "
    "formatting values into SQL text.",
    "Manual check required -- an error signature alone is not proof of exploitability.", "potential"),
+ "idor_risk_surface": _e("Possible insecure direct object reference (IDOR) risk surface", "Low", "A01",
+   "If object-level access control is missing behind this parameter, one user could view or modify another "
+   "user's data just by changing a number in the URL -- no injection or script execution needed.",
+   "A link on this page uses a plain, sequential-looking numeric identifier (e.g. ?id=123) rather than an opaque "
+   "or per-user token. That is only a pattern that makes the bug possible, not proof the bug exists -- the server "
+   "may well check that the logged-in user is allowed to access that particular id.",
+   ["Manually test by logging in as two different accounts and trying each one's id while authenticated as the other.",
+    "Enforce object-level authorization on the server for every request that takes an id, not just authentication.",
+    "Consider opaque identifiers (UUIDs) instead of sequential integers where feasible, as defense in depth."],
+   "Check that the object's owner matches the logged-in user (e.g. `resource.owner_id == current_user.id`) before "
+   "returning or modifying anything looked up by this parameter -- in every handler, not just the obvious ones.",
+   "Manual check required with two real accounts -- a URL pattern alone is not proof of a vulnerability.", "potential"),
+ "ssrf_risk_surface": _e("Possible server-side request forgery (SSRF) risk surface", "Low", "A01",
+   "If this parameter is used server-side to fetch the given value as a URL, an attacker could make the server "
+   "reach internal services, cloud metadata endpoints, or other hosts it was never meant to contact.",
+   "A link on this page has a parameter named like one commonly used to pass a URL for the server itself to fetch "
+   "(e.g. url=, callback=, webhook=). That is only a naming pattern -- it is not proof the server actually fetches it.",
+   ["Manually verify whether the server makes an outbound request using this value before treating it as confirmed.",
+    "Validate and allowlist destination hosts server-side; never trust a client-supplied URL as-is.",
+    "Block requests to private, loopback and link-local IP ranges and cloud metadata addresses (e.g. 169.254.169.254) "
+    "from any server-side fetch -- the same protection this scanner applies to its own requests."],
+   "Resolve the hostname first and reject private/loopback/link-local/metadata-service IP ranges before the server "
+   "makes the request, instead of fetching whatever address the client supplied.",
+   "Manual check required -- a parameter name alone is not proof the server fetches it.", "potential"),
  "trace_allowed": _e("TRACE method advertised", "Low", "A02", "Request headers may be echoed back.", "TRACE is rarely needed.",
    ["Disable TRACE."], "TraceEnable off", "curl -X OPTIONS -i https://example.com", "potential"),
  "password_http": _e("Password form served or submitted over HTTP", "High", "A04", "Passwords can be intercepted.", "Credentials must only travel encrypted.",
