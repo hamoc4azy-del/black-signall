@@ -139,6 +139,7 @@ function Admin() {
   const { t } = useLang();
   const stats = useData<import('./api').AdminStats>('/admin/stats');
   const users = useData<import('./api').AdminUser[]>('/admin/users');
+  const incidents = useData<import('./api').AdminIncidents>('/admin/incidents');
   if (!stats.data || !users.data) return <p className={stats.err || users.err ? 'error' : 'muted'}>{stats.err || users.err || t('dash_loading')}</p>;
   const s = stats.data;
   return (<>
@@ -160,6 +161,22 @@ function Admin() {
         <span className="status">{new Date(u.created_at).toLocaleDateString()} &middot; {u.targets} {t('admin_targets')} &middot; {u.scans} {t('admin_scans')}</span>
       </li>))}
     </ul>
+    <h2>{t('admin_incidents')}</h2>
+    {incidents.data ? (<>
+      <p className="muted">{incidents.data.monitor_enabled ? t('admin_monitor_on') : t('admin_monitor_off')}</p>
+      {incidents.data.incidents.length ? (
+        <ul className="rows">{incidents.data.incidents.map((i) => (
+          <li key={i.id}>
+            <span className="title">
+              <span className={`tag ${i.kind === 'site_down' ? 'critical' : 'confirmed'}`}>
+                {i.kind === 'site_down' ? t('admin_incident_down') : t('admin_incident_up')}
+              </span> {i.detail}
+            </span>
+            <span className="status">{new Date(i.created_at).toLocaleString()}</span>
+          </li>))}
+        </ul>
+      ) : <p className="muted">{t('admin_no_incidents')}</p>}
+    </>) : <p className={incidents.err ? 'error' : 'muted'}>{incidents.err || t('dash_loading')}</p>}
   </>);
 }
 

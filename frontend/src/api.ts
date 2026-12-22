@@ -17,6 +17,8 @@ export interface AdminUser {
   id: number; email: string; role: 'user' | 'admin'; created_at: string;
   targets: number; scans: number;
 }
+export interface Incident { id: number; kind: 'site_down' | 'site_up'; detail: string; created_at: string; }
+export interface AdminIncidents { monitor_enabled: boolean; incidents: Incident[]; }
 
 let csrf = '';
 export const setCsrf = (t: string) => { csrf = t; };

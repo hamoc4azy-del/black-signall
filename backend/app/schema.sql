@@ -21,6 +21,10 @@ CREATE TABLE IF NOT EXISTS audit_log (
 CREATE TABLE IF NOT EXISTS rate_limits (
   key TEXT NOT NULL, window_start BIGINT NOT NULL, count INT NOT NULL DEFAULT 0,
   PRIMARY KEY (key, window_start));
+CREATE TABLE IF NOT EXISTS incidents (
+  id BIGSERIAL PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('site_down','site_up')),
+  detail TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE INDEX IF NOT EXISTS incidents_recent ON incidents (id DESC);
 -- Safe to re-run: CREATE TABLE above only fires on a brand new database, so an already-
 -- deployed `users` table (from before `role` existed) needs its own idempotent migration.
 ALTER TABLE users ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'user';

@@ -12,7 +12,7 @@ from starlette.staticfiles import StaticFiles
 from scanner import dnsclient
 from scanner.engine import run_scan, ScanFailed, diff_against
 from scanner.net import SafeFetcher, BlockedTarget, FetchError, normalize_host
-from . import authorization, security
+from . import authorization, monitor, security
 from .config import Config
 from .db import Database, UniqueViolation
 from .explain import explain, chat
@@ -283,6 +283,13 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
     # the `scans` table itself (see ScanWorker) entirely independently of any HTTP request.
     pool = _NoopWorker() if cfg.inline_scans else ScanWorker(db, execute_scan)
 
+    # 24/7 uptime monitor: same inline_scans/serverless reasoning as the ScanWorker above,
+    # plus its own opt-out (cfg.monitor_enabled) so it only ever runs where it was asked to.
+    uptime_monitor = (monitor.UptimeMonitor(
+            db, lambda: monitor.check_url(f"{cfg.public_origin}/healthz"), monitor.Alerter(cfg),
+            interval=cfg.monitor_interval_seconds)
+        if cfg.monitor_enabled and cfg.public_origin else monitor._NoopMonitor())
+
     @api(NewScan)
     def create_scan(req, user, d):
         t = own_target(user, d.target_id)
@@ -367,6 +374,12 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
                                  (SELECT count(*) FROM scans s WHERE s.user_id = u.id) AS scans
                           FROM users u ORDER BY u.id""")
 
+    @api()
+    def admin_incidents(req, user, _):
+        require_admin(user)
+        return {"monitor_enabled": cfg.monitor_enabled,
+                "incidents": db.all("SELECT id, kind, detail, created_at FROM incidents ORDER BY id DESC LIMIT 100")}
+
     async def health(req):
         try:
             await run_in_threadpool(db.one, "SELECT 1 AS ok")
@@ -403,12 +416,13 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
         Route("/api/scans/{id:int}/findings/{index:int}/explain", explain_finding),
         Route("/api/scans/{id:int}/findings/{index:int}/chat", chat_finding, methods=["POST"]),
         Route("/api/admin/stats", admin_stats), Route("/api/admin/users", admin_users),
+        Route("/api/admin/incidents", admin_incidents),
         Route("/.well-known/black-signal.txt", ownership_file),
         Route("/api/config", site_config), Route("/ads.txt", ads_txt),
         Route("/", index), Mount("/static", StaticFiles(directory=static, check_dir=False))]
 
     app = Starlette(routes=routes)
-    app.state.db, app.state.pool, app.state.cfg = db, pool, cfg
+    app.state.db, app.state.pool, app.state.cfg, app.state.monitor = db, pool, cfg, uptime_monitor
 
     csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
     if cfg.adsense_client:  # widen only while approved ads are switched on

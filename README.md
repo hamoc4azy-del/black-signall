@@ -40,6 +40,27 @@ row, never the same one twice, with no separate queue service to run or pay for.
 Point a domain at the server, `cp .env.example .env`, fill it in (long random database password,
 letters and digits only), then `docker compose up -d --build`.
 
+## 24/7 uptime monitoring and alerts
+A background thread checks this deployment's own `/healthz` endpoint every 60 seconds (configurable)
+and, after two checks in a row fail, records an incident and sends an alert; it alerts again once
+the site recovers. This only works where the process stays running between requests -- Render,
+your own server, or Docker Compose -- so it's on by default there, and always off on Vercel (a
+serverless function is killed right after it responds, so nothing could keep checking in the
+background). You can force it off anywhere with `UPTIME_MONITOR_ENABLED=false`, or on with `=true`.
+
+No alert channel is required to use this -- with nothing configured, incidents are still recorded
+and visible to admins (see below), just not pushed anywhere. To get a push notification, set one or
+both of:
+- **Telegram** (free): message [@BotFather](https://t.me/BotFather) to create a bot and get a
+  token, set `TELEGRAM_BOT_TOKEN`; message your new bot once, then open
+  `https://api.telegram.org/bot<token>/getUpdates` to find your `chat.id`, set `TELEGRAM_CHAT_ID`.
+- **Email**: set `SMTP_HOST`, `SMTP_PORT` (default 587), `SMTP_USER`, `SMTP_PASSWORD` for an email
+  account you already have (e.g. an app password for Gmail or Outlook -- no new paid service
+  needed), and `ALERT_EMAIL_TO` for where alerts should land.
+
+Admins can see monitoring status and incident history in the Admin page of the app itself
+(`/api/admin/incidents`), without needing either channel configured.
+
 ## Database hardening
 - **TLS in transit**: in production, `DATABASE_URL` is rewritten to add `?sslmode=require` if it
   isn't already set, so the app never connects to Postgres in the clear even if whoever set the

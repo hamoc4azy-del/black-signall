@@ -35,6 +35,15 @@ class Config:
     adsense_slot: str = ""
     inline_scans: bool = False  # serverless hosts stop background work after the response
     admin_emails: frozenset = frozenset()  # granted the admin role on register/login; see ADMIN_EMAILS
+    monitor_enabled: bool = False  # 24/7 uptime monitor; needs a long-lived process (not Vercel)
+    monitor_interval_seconds: int = 60
+    telegram_bot_token: str = ""
+    telegram_chat_id: str = ""
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    alert_email_to: str = ""
 
     @classmethod
     def from_env(cls):
@@ -59,4 +68,18 @@ class Config:
         if e.get("ADS_ENABLED") == "true" and re.fullmatch(r"ca-pub-\d{10,20}", client) and re.fullmatch(r"\d{6,20}", slot):
             cfg.adsense_client, cfg.adsense_slot = client, slot
         cfg.admin_emails = frozenset(a.strip().lower() for a in e.get("ADMIN_EMAILS", "").split(",") if a.strip())
+        # On, by default, wherever the process actually stays alive between requests (Render,
+        # a VPS, Docker Compose); never on Vercel, where a background thread would be killed
+        # the instant the request that started it finishes. Either way, an explicit
+        # UPTIME_MONITOR_ENABLED always wins, so it can be turned off (or forced on somewhere
+        # unusual) without a code change.
+        cfg.monitor_enabled = e["UPTIME_MONITOR_ENABLED"] == "true" if "UPTIME_MONITOR_ENABLED" in e else (prod and not vercel)
+        cfg.monitor_interval_seconds = int(e.get("UPTIME_MONITOR_INTERVAL_SECONDS", "60"))
+        cfg.telegram_bot_token = e.get("TELEGRAM_BOT_TOKEN", "").strip()
+        cfg.telegram_chat_id = e.get("TELEGRAM_CHAT_ID", "").strip()
+        cfg.smtp_host = e.get("SMTP_HOST", "").strip()
+        cfg.smtp_port = int(e.get("SMTP_PORT", "587"))
+        cfg.smtp_user = e.get("SMTP_USER", "").strip()
+        cfg.smtp_password = e.get("SMTP_PASSWORD", "")
+        cfg.alert_email_to = e.get("ALERT_EMAIL_TO", "").strip()
         return cfg
