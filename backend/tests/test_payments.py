@@ -4,7 +4,7 @@ network) and runs anywhere; the rest needs the real Postgres test fixture like t
 import base64
 import pytest
 from app import monitor
-from app.main import decode_screenshot
+from app.main import decode_screenshot, effective_plan
 from tests.conftest import client, signup
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 40          # real signature; rest of the bytes don't matter to us
@@ -43,6 +43,17 @@ def test_decode_rejects_oversized_image():
     big = b"\x89PNG\r\n\x1a\n" + b"0" * (2 * 1024 * 1024 + 1)
     with pytest.raises(ValueError):
         decode_screenshot(data_url(big))
+
+def test_effective_plan_free_user_stays_free():
+    assert effective_plan({"plan": "free", "plan_expires_at": None}) == "free"
+
+def test_effective_plan_active_paid_plan_stays_active():
+    # plan_expires_at comes back from Postgres as its own text format (see db.py), not a
+    # datetime -- this exercises that exact string shape, not a Python datetime.
+    assert effective_plan({"plan": "pro", "plan_expires_at": "2999-01-01 00:00:00.000000+00"}) == "pro"
+
+def test_effective_plan_lapsed_paid_plan_reverts_to_free():
+    assert effective_plan({"plan": "pro", "plan_expires_at": "2000-01-01 00:00:00.000000+00"}) == "free"
 
 def screenshot_json(phone="01012345678", amount="99.00", requested_plan="pro", note=""):
     return {"phone_from": phone, "amount": amount, "requested_plan": requested_plan,

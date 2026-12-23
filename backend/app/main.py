@@ -47,9 +47,11 @@ PLAN_DURATION_DAYS = 30
 def effective_plan(user_row) -> str:
     """A paid plan lapses back to 'free' once its expiry has passed. Checked lazily, here,
     on every request that cares -- not by a cron job that downgrades accounts in the
-    background, which would need yet another always-on worker."""
+    background, which would need yet another always-on worker. plan_expires_at comes back
+    from the database as Postgres' own text format (see db.py's TextLoader), not a datetime,
+    so it's parsed here rather than compared as a string."""
     plan, exp = user_row.get("plan") or "free", user_row.get("plan_expires_at")
-    if plan != "free" and exp is not None and exp < datetime.now(timezone.utc):
+    if plan != "free" and exp is not None and datetime.fromisoformat(exp) < datetime.now(timezone.utc):
         return "free"
     return plan
 
