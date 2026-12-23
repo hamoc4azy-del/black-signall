@@ -44,6 +44,7 @@ class Config:
     smtp_user: str = ""
     smtp_password: str = ""
     alert_email_to: str = ""
+    payment_receive_number: str = ""  # shown to users as where to send a manual transfer
 
     @classmethod
     def from_env(cls):
@@ -82,4 +83,5 @@ class Config:
         cfg.smtp_user = e.get("SMTP_USER", "").strip()
         cfg.smtp_password = e.get("SMTP_PASSWORD", "")
         cfg.alert_email_to = e.get("ALERT_EMAIL_TO", "").strip()
+        cfg.payment_receive_number = e.get("PAYMENT_RECEIVE_NUMBER", "").strip()
         return cfg

@@ -25,6 +25,15 @@ CREATE TABLE IF NOT EXISTS incidents (
   id BIGSERIAL PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('site_down','site_up')),
   detail TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT now());
 CREATE INDEX IF NOT EXISTS incidents_recent ON incidents (id DESC);
+CREATE TABLE IF NOT EXISTS payments (
+  id BIGSERIAL PRIMARY KEY, user_id BIGINT NOT NULL REFERENCES users ON DELETE CASCADE,
+  phone_from TEXT NOT NULL, amount NUMERIC(10,2) NOT NULL CHECK (amount > 0),
+  screenshot BYTEA NOT NULL, screenshot_mime TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected')),
+  note TEXT NOT NULL DEFAULT '', reviewed_at TIMESTAMPTZ, reviewed_by BIGINT REFERENCES users,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE INDEX IF NOT EXISTS payments_recent ON payments (id DESC);
+CREATE INDEX IF NOT EXISTS payments_user ON payments (user_id, id DESC);
 -- Safe to re-run: CREATE TABLE above only fires on a brand new database, so an already-
 -- deployed `users` table (from before `role` existed) needs its own idempotent migration.
 ALTER TABLE users ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'user';

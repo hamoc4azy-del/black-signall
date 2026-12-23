@@ -61,6 +61,20 @@ both of:
 Admins can see monitoring status and incident history in the Admin page of the app itself
 (`/api/admin/incidents`), without needing either channel configured.
 
+## Manual payments (bank/mobile-wallet transfer)
+A logged-in user can go to the Payment page, see the receiving number, and submit a screenshot
+of their transfer plus the number they sent from and the amount. Nothing is charged
+automatically -- this just records the submission and pings an admin (reusing the same
+Telegram/email channels as the uptime alerts above, if configured) so they can check it against
+their real bank/wallet statement and approve or reject it from the Admin page. Set
+`PAYMENT_RECEIVE_NUMBER` to the number you want shown to users; leave it unset and the page tells
+users to contact you instead.
+
+There is deliberately no subscription/plan system wired to this yet -- approving a payment records
+that decision (visible to the user and in the audit log) but doesn't unlock anything by itself,
+since no plan tiers exist in the database yet. That's a separate decision (simple license keys vs.
+a fuller plans/billing system) still pending.
+
 ## Database hardening
 - **TLS in transit**: in production, `DATABASE_URL` is rewritten to add `?sslmode=require` if it
   isn't already set, so the app never connects to Postgres in the clear even if whoever set the

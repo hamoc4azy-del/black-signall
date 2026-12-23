@@ -32,7 +32,7 @@ export function CapabilityRow() {
 }
 
 export function useSite() {
-  const [site, setSite] = useState<SiteConfig>({ contact_email: '', adsense_client: '', adsense_slot: '' });
+  const [site, setSite] = useState<SiteConfig>({ contact_email: '', adsense_client: '', adsense_slot: '', payment_receive_number: '' });
   useEffect(() => { api<SiteConfig>('/config').then(setSite).catch(() => undefined); }, []);
   return site;
 }

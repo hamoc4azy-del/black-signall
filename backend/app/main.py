@@ -1,4 +1,5 @@
-import json, logging, os, re, secrets, threading
+import base64, binascii, json, logging, os, re, secrets, threading
+from decimal import Decimal
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -38,6 +39,35 @@ class ChatTurn(Strict):
 class ChatRequest(Strict):
     question: str = Field(min_length=1, max_length=2000)
     history: list[ChatTurn] = Field(default_factory=list, max_length=20)
+class PaymentSubmission(Strict):
+    # Egyptian mobile prefixes (010/011/012/015), as used by Orange Cash, Vodafone Cash, etc.
+    phone_from: str = Field(pattern=r"^01[0125]\d{8}$")
+    amount: str = Field(pattern=r"^\d{1,6}(\.\d{1,2})?$")  # a string, not float: exact money, no rounding surprises
+    screenshot_data_url: str = Field(min_length=20, max_length=2_900_000)  # ~2MB image, base64-inflated
+    note: str = Field(default="", max_length=300)
+class PaymentReview(Strict):
+    decision: str = Field(pattern="^(approved|rejected)$")
+    note: str = Field(default="", max_length=300)
+
+MAX_SCREENSHOT_BYTES = 2 * 1024 * 1024
+_DATA_URL_RE = re.compile(r"^data:image/(png|jpe?g|webp);base64,([A-Za-z0-9+/]+=*)$")
+
+def decode_screenshot(data_url: str) -> tuple[str, bytes]:
+    """Parses a data: URL, decodes it, and sniffs the real image format from its magic
+    bytes rather than trusting the claimed mime type -- so what gets stored and served back
+    is always actually the kind of image it says it is."""
+    m = _DATA_URL_RE.match(data_url.strip())
+    if not m: raise ValueError("Attach a PNG, JPEG or WEBP screenshot")
+    try:
+        raw = base64.b64decode(m.group(2), validate=True)
+    except (binascii.Error, ValueError):
+        raise ValueError("Screenshot data is corrupted")
+    if not raw or len(raw) > MAX_SCREENSHOT_BYTES:
+        raise ValueError("Screenshot must be a real image under 2 MB")
+    if raw[:8] == b"\x89PNG\r\n\x1a\n": return "image/png", raw
+    if raw[:3] == b"\xff\xd8\xff": return "image/jpeg", raw
+    if raw[:4] == b"RIFF" and raw[8:12] == b"WEBP": return "image/webp", raw
+    raise ValueError("Attach a PNG, JPEG or WEBP screenshot")
 
 class ApiError(Exception):
     def __init__(self, status, msg): self.status, self.msg = status, msg
@@ -98,6 +128,7 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
             WHERE status IN ('queued','running') AND created_at < now() - interval '6 minutes'""")
     expire_stale_scans()
     limiter = security.DbRateLimiter(db)
+    alerter = monitor.Alerter(cfg)  # also used below to ping the admin about new payments
     cookie = "__Host-bs_session" if cfg.production else "bs_session"
 
     def client_ip(req):
@@ -122,7 +153,7 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
     def require_admin(user):
         if user["role"] != "admin": raise ApiError(403, "Admin access required")
 
-    def api(model=None, auth=True):
+    def api(model=None, auth=True, max_body=MAX_BODY):
         """Common gate: rate limit, origin + content type, session, CSRF, validation."""
         def wrap(fn):
             async def endpoint(req):
@@ -132,7 +163,7 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
                     if unsafe:
                         async for chunk in req.stream():
                             raw += chunk
-                            if len(raw) > MAX_BODY: raise ApiError(413, "Request too large")
+                            if len(raw) > max_body: raise ApiError(413, "Request too large")
                     def work():
                         limit(f"ip:{client_ip(req)}", 240, 60)
                         if unsafe:
@@ -286,7 +317,7 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
     # 24/7 uptime monitor: same inline_scans/serverless reasoning as the ScanWorker above,
     # plus its own opt-out (cfg.monitor_enabled) so it only ever runs where it was asked to.
     uptime_monitor = (monitor.UptimeMonitor(
-            db, lambda: monitor.check_url(f"{cfg.public_origin}/healthz"), monitor.Alerter(cfg),
+            db, lambda: monitor.check_url(f"{cfg.public_origin}/healthz"), alerter,
             interval=cfg.monitor_interval_seconds)
         if cfg.monitor_enabled and cfg.public_origin else monitor._NoopMonitor())
 
@@ -380,6 +411,54 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
         return {"monitor_enabled": cfg.monitor_enabled,
                 "incidents": db.all("SELECT id, kind, detail, created_at FROM incidents ORDER BY id DESC LIMIT 100")}
 
+    @api(PaymentSubmission, max_body=3_100_000)
+    def submit_payment(req, user, d):
+        limit(f"payment-submit:{user['user_id']}", 5, 3600)  # manual review doesn't scale to spam
+        if Decimal(d.amount) <= 0: raise ApiError(422, "Amount must be greater than zero")
+        try:
+            mime, raw = decode_screenshot(d.screenshot_data_url)
+        except ValueError as e:
+            raise ApiError(422, str(e))
+        row = db.one("""INSERT INTO payments (user_id, phone_from, amount, screenshot, screenshot_mime, note)
+                         VALUES ($1,$2,$3,$4,$5,$6) RETURNING id, status, created_at""",
+                      user["user_id"], d.phone_from, Decimal(d.amount), raw, mime, d.note.strip())
+        audit(req, user["user_id"], "payment_submitted", f"{d.amount} EGP from {d.phone_from}")
+        alerter.notify("BLACK SIGNAL: New payment submitted",
+                        f"{user['email']} says they sent {d.amount} EGP from {d.phone_from}.\n"
+                        f"Review it in the admin panel (payment #{row['id']}).")
+        return row
+
+    @api()
+    def my_payments(req, user, _):
+        return db.all("""SELECT id, phone_from, amount, status, note, created_at, reviewed_at
+                          FROM payments WHERE user_id=$1 ORDER BY id DESC""", user["user_id"])
+
+    @api()
+    def admin_payments(req, user, _):
+        require_admin(user)
+        return db.all("""SELECT p.id, p.user_id, u.email, p.phone_from, p.amount, p.screenshot_mime,
+                                 p.status, p.note, p.created_at, p.reviewed_at
+                          FROM payments p JOIN users u ON u.id = p.user_id
+                          ORDER BY p.id DESC LIMIT 200""")
+
+    @api()
+    def admin_payment_screenshot(req, user, _):
+        require_admin(user)
+        row = db.one("SELECT screenshot, screenshot_mime FROM payments WHERE id=$1", pid(req))
+        if not row: raise ApiError(404, "Not found")
+        return Response(bytes(row["screenshot"]), media_type=row["screenshot_mime"])
+
+    @api(PaymentReview)
+    def review_payment(req, user, d):
+        require_admin(user)
+        target = pid(req)
+        row = db.one("""UPDATE payments SET status=$1, note=$2, reviewed_at=now(), reviewed_by=$3
+                         WHERE id=$4 AND status='pending' RETURNING id, status""",
+                      d.decision, d.note.strip(), user["user_id"], target)
+        if not row: raise ApiError(404, "Not found or already reviewed")
+        audit(req, user["user_id"], f"payment_{d.decision}", f"payment #{target}")
+        return row
+
     async def health(req):
         try:
             await run_in_threadpool(db.one, "SELECT 1 AS ok")
@@ -390,7 +469,8 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
     static = HERE / "static"
     @api(auth=False)
     def site_config(req, _, __):
-        return {"contact_email": cfg.contact_email, "adsense_client": cfg.adsense_client, "adsense_slot": cfg.adsense_slot}
+        return {"contact_email": cfg.contact_email, "adsense_client": cfg.adsense_client, "adsense_slot": cfg.adsense_slot,
+                "payment_receive_number": cfg.payment_receive_number}
 
     async def ads_txt(req):  # only published once ads are configured; never a placeholder id
         if not cfg.adsense_client: return Response("Not found", 404, media_type="text/plain")
@@ -417,6 +497,10 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
         Route("/api/scans/{id:int}/findings/{index:int}/chat", chat_finding, methods=["POST"]),
         Route("/api/admin/stats", admin_stats), Route("/api/admin/users", admin_users),
         Route("/api/admin/incidents", admin_incidents),
+        Route("/api/payments", my_payments), Route("/api/payments", submit_payment, methods=["POST"]),
+        Route("/api/admin/payments", admin_payments),
+        Route("/api/admin/payments/{id:int}/screenshot", admin_payment_screenshot),
+        Route("/api/admin/payments/{id:int}/review", review_payment, methods=["POST"]),
         Route("/.well-known/black-signal.txt", ownership_file),
         Route("/api/config", site_config), Route("/ads.txt", ads_txt),
         Route("/", index), Mount("/static", StaticFiles(directory=static, check_dir=False))]

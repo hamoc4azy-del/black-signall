@@ -135,6 +135,94 @@ function History({ id }: { id: number }) {
   </>);
 }
 
+function fileToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(r.result as string);
+    r.onerror = () => reject(new Error('could not read file'));
+    r.readAsDataURL(file);
+  });
+}
+
+function Payment({ site }: { site: import('./api').SiteConfig }) {
+  const { t } = useLang();
+  const { data, err, load } = useData<import('./api').Payment[]>('/payments');
+  const [phone, setPhone] = useState(''); const [amount, setAmount] = useState('');
+  const [note, setNote] = useState(''); const [file, setFile] = useState<File | null>(null);
+  const [error, setError] = useState(''); const [busy, setBusy] = useState(false); const [ok, setOk] = useState(false);
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault(); setBusy(true); setError(''); setOk(false);
+    try {
+      if (!file) throw new Error(t('pay_need_screenshot'));
+      const screenshot_data_url = await fileToDataUrl(file);
+      await api('/payments', 'POST', { phone_from: phone, amount, note, screenshot_data_url });
+      setPhone(''); setAmount(''); setNote(''); setFile(null); setOk(true); load();
+    } catch (x) { setError(msg(x)); } finally { setBusy(false); }
+  };
+  const statusTag = (s: string) => s === 'approved' ? 'confirmed' : s === 'rejected' ? 'critical' : 'potential';
+  return (<>
+    <h1>{t('pay_title')}</h1>
+    <section className="card">
+      <p>{t('pay_instructions')}</p>
+      {site.payment_receive_number
+        ? <pre>{site.payment_receive_number}</pre>
+        : <p className="muted">{t('pay_no_number')}</p>}
+      <form onSubmit={submit}>
+        <label>{t('pay_phone')}<input required placeholder="01xxxxxxxxx" value={phone} onChange={(e) => setPhone(e.target.value)} /></label>
+        <label>{t('pay_amount')}<input required placeholder="99.00" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} /></label>
+        <label>{t('pay_screenshot')}<input required type="file" accept="image/png,image/jpeg,image/webp" onChange={(e) => setFile(e.target.files?.[0] ?? null)} /></label>
+        <label>{t('pay_note')}<input value={note} onChange={(e) => setNote(e.target.value)} /></label>
+        <button disabled={busy}>{t('pay_submit')}</button>
+      </form>
+      {error && <p className="error" role="alert">{error}</p>}
+      {ok && <p className="muted">{t('pay_sent')}</p>}
+    </section>
+    <h2>{t('pay_history')}</h2>
+    {!data ? <p className={err ? 'error' : 'muted'}>{err || t('dash_loading')}</p> : data.length === 0 ? <p className="muted">{t('dash_none')}</p> : (
+      <ul className="rows">{data.map((p) => (
+        <li key={p.id}>
+          <span className="title"><span className={`tag ${statusTag(p.status)}`}>{t(`pay_status_${p.status}`)}</span> {p.amount} EGP &middot; {p.phone_from}</span>
+          <span className="status">{new Date(p.created_at).toLocaleString()}</span>
+        </li>))}
+      </ul>
+    )}
+  </>);
+}
+
+function AdminPayments() {
+  const { t } = useLang();
+  const { data, err, load } = useData<import('./api').AdminPayment[]>('/admin/payments');
+  const [busy, setBusy] = useState<number | null>(null); const [error, setError] = useState('');
+  const review = async (id: number, decision: 'approved' | 'rejected') => {
+    setBusy(id); setError('');
+    try { await api(`/admin/payments/${id}/review`, 'POST', { decision }); load(); }
+    catch (x) { setError(msg(x)); } finally { setBusy(null); }
+  };
+  if (!data) return <p className={err ? 'error' : 'muted'}>{err || t('dash_loading')}</p>;
+  return (<>
+    {error && <p className="error" role="alert">{error}</p>}
+    {data.length === 0 ? <p className="muted">{t('dash_none')}</p> : (
+      <ul className="rows">{data.map((p) => (
+        <li key={p.id}>
+          <img className="thumb" src={`/api/admin/payments/${p.id}/screenshot`} alt={t('pay_screenshot')} />
+          <span className="title">{p.email} &middot; {p.amount} EGP &middot; {p.phone_from}
+            {p.note && <> &middot; {p.note}</>}
+          </span>
+          <span className="status">
+            <span className={`tag ${p.status === 'approved' ? 'confirmed' : p.status === 'rejected' ? 'critical' : 'potential'}`}>{t(`pay_status_${p.status}`)}</span>
+            {' '}{new Date(p.created_at).toLocaleString()}
+          </span>
+          {p.status === 'pending' && (
+            <div className="actions">
+              <button disabled={busy === p.id} onClick={() => review(p.id, 'approved')}>{t('admin_pay_approve')}</button>
+              <button className="ghost" disabled={busy === p.id} onClick={() => review(p.id, 'rejected')}>{t('admin_pay_reject')}</button>
+            </div>)}
+        </li>))}
+      </ul>
+    )}
+  </>);
+}
+
 function Admin() {
   const { t } = useLang();
   const stats = useData<import('./api').AdminStats>('/admin/stats');
@@ -177,6 +265,8 @@ function Admin() {
         </ul>
       ) : <p className="muted">{t('admin_no_incidents')}</p>}
     </>) : <p className={incidents.err ? 'error' : 'muted'}>{incidents.err || t('dash_loading')}</p>}
+    <h2>{t('admin_payments')}</h2>
+    <AdminPayments />
   </>);
 }
 
@@ -240,12 +330,13 @@ function AppInner() {
         <nav>
           <a href="#dashboard" aria-current={route === 'dashboard' ? 'page' : undefined}>{t('nav_dashboard')}</a>
           <a href="#targets" aria-current={route === 'targets' ? 'page' : undefined}>{t('nav_targets')}</a>
+          <a href="#payment" aria-current={route === 'payment' ? 'page' : undefined}>{t('nav_payment')}</a>
           {user.role === 'admin' && <a href="#admin" aria-current={route === 'admin' ? 'page' : undefined}>{t('nav_admin')}</a>}
           <button className="link" onClick={() => api('/logout', 'POST').finally(() => { setUser(null); location.hash = ''; })}>{t('nav_signout')}</button>
           <LangToggle />
         </nav>
       </header>
-      <main>{scanId ? <Report id={Number(scanId)} /> : historyId ? <History id={Number(historyId)} /> : route === 'targets' ? <Targets /> : route === 'admin' && user.role === 'admin' ? <Admin /> : PAGES.includes(route) ? <Page route={route} site={site} /> : <><Dashboard /><AdSlot site={site} /></>}</main>
+      <main>{scanId ? <Report id={Number(scanId)} /> : historyId ? <History id={Number(historyId)} /> : route === 'targets' ? <Targets /> : route === 'payment' ? <Payment site={site} /> : route === 'admin' && user.role === 'admin' ? <Admin /> : PAGES.includes(route) ? <Page route={route} site={site} /> : <><Dashboard /><AdSlot site={site} /></>}</main>
       <Footer />
     </div>
   );

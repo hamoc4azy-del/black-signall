@@ -19,6 +19,11 @@ export interface AdminUser {
 }
 export interface Incident { id: number; kind: 'site_down' | 'site_up'; detail: string; created_at: string; }
 export interface AdminIncidents { monitor_enabled: boolean; incidents: Incident[]; }
+export interface Payment {
+  id: number; phone_from: string; amount: string; status: 'pending' | 'approved' | 'rejected';
+  note: string; created_at: string; reviewed_at: string | null;
+}
+export interface AdminPayment extends Payment { user_id: number; email: string; screenshot_mime: string; }
 
 let csrf = '';
 export const setCsrf = (t: string) => { csrf = t; };
@@ -33,4 +38,4 @@ export async function api<T>(path: string, method = 'GET', body?: unknown): Prom
   if (!res.ok) throw Object.assign(new Error(data.error || `Request failed (${res.status})`), { status: res.status });
   return data as T;
 }
-export interface SiteConfig { contact_email: string; adsense_client: string; adsense_slot: string; }
+export interface SiteConfig { contact_email: string; adsense_client: string; adsense_slot: string; payment_receive_number: string; }
