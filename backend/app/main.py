@@ -430,13 +430,14 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
 
     @api()
     def my_payments(req, user, _):
-        return db.all("""SELECT id, phone_from, amount, status, note, created_at, reviewed_at
+        # amount::text -- NUMERIC comes back as a Decimal, which the JSON encoder can't serialize
+        return db.all("""SELECT id, phone_from, amount::text AS amount, status, note, created_at, reviewed_at
                           FROM payments WHERE user_id=$1 ORDER BY id DESC""", user["user_id"])
 
     @api()
     def admin_payments(req, user, _):
         require_admin(user)
-        return db.all("""SELECT p.id, p.user_id, u.email, p.phone_from, p.amount, p.screenshot_mime,
+        return db.all("""SELECT p.id, p.user_id, u.email, p.phone_from, p.amount::text AS amount, p.screenshot_mime,
                                  p.status, p.note, p.created_at, p.reviewed_at
                           FROM payments p JOIN users u ON u.id = p.user_id
                           ORDER BY p.id DESC LIMIT 200""")
