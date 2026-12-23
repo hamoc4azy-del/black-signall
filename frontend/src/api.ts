@@ -8,7 +8,11 @@ export interface Scan { id: number; host: string; status: 'queued' | 'running' |
   result?: { findings: Finding[]; summary: Summary; notes: string[]; modules_completed: string[]; tls: Record<string, string | number>; resolved?: Finding[] } | null; }
 export interface Target { id: number; host: string; verified: boolean; method: string | null; txt_name: string; proof: string; file_url: string; meta_tag: string; }
 export interface HistoryEntry { id: number; status: string; created_at: string; finished_at: string | null; summary?: Summary | null; }
-export interface User { email: string; csrf: string; role?: 'user' | 'admin'; }
+export interface User {
+  email: string; csrf: string; role?: 'user' | 'admin';
+  plan?: 'free' | 'pro' | 'advanced' | 'business'; plan_expires_at?: string | null;
+  targets_used?: number; targets_limit?: number;
+}
 export interface AdminStats {
   users: number; targets: number; scans: number;
   scans_by_status: Record<string, number>; scans_last_7d: number;
@@ -20,8 +24,8 @@ export interface AdminUser {
 export interface Incident { id: number; kind: 'site_down' | 'site_up'; detail: string; created_at: string; }
 export interface AdminIncidents { monitor_enabled: boolean; incidents: Incident[]; }
 export interface Payment {
-  id: number; phone_from: string; amount: string; status: 'pending' | 'approved' | 'rejected';
-  note: string; created_at: string; reviewed_at: string | null;
+  id: number; phone_from: string; amount: string; requested_plan: 'pro' | 'advanced' | 'business';
+  status: 'pending' | 'approved' | 'rejected'; note: string; created_at: string; reviewed_at: string | null;
 }
 export interface AdminPayment extends Payment { user_id: number; email: string; screenshot_mime: string; }
 

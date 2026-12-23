@@ -83,15 +83,20 @@ function Dashboard() {
   </>);
 }
 
-function Targets() {
+function Targets({ user }: { user: User }) {
   const { t } = useLang();
   const { data, err, load } = useData<Target[]>('/targets');
   const [url, setUrl] = useState(''); const [ok, setOk] = useState(false);
   const [error, setError] = useState(''); const [busy, setBusy] = useState(false);
   const [scanning, setScanning] = useState('');
   const run = async (fn: () => Promise<unknown>) => { setBusy(true); setError(''); try { await fn(); } catch (e) { setError(msg(e)); } finally { setBusy(false); load(); } };
+  const atCap = (user.targets_used ?? 0) >= (user.targets_limit ?? 3);
   return (<>
     <h1>{t('tgt_title')}</h1>
+    <p className="muted">
+      {t('tgt_plan_usage').replace('{plan}', t(`pay_plan_${user.plan || 'free'}`)).replace('{used}', String(user.targets_used ?? 0)).replace('{limit}', String(user.targets_limit ?? 3))}
+      {atCap && <> &middot; <a href="#payment">{t('tgt_upgrade')}</a></>}
+    </p>
     {scanning && <div className="scanning" role="status"><div className="radar" aria-hidden="true" /><p>{t('tgt_scanning')} {scanning}. {t('tgt_scanning_note')}</p></div>}
     <form className="card" onSubmit={(e) => { e.preventDefault(); run(async () => { await api('/targets', 'POST', { url, authorized: ok }); setUrl(''); setOk(false); }); }}>
       <label>{t('tgt_addr')}<input required placeholder="https://your-site.com" value={url} onChange={(e) => setUrl(e.target.value)} /></label>
@@ -144,30 +149,44 @@ function fileToDataUrl(file: File): Promise<string> {
   });
 }
 
-function Payment({ site }: { site: import('./api').SiteConfig }) {
+const PLAN_PRICES_EGP: Record<string, number> = { pro: 99, advanced: 199, business: 399 };
+
+function Payment({ site, user }: { site: import('./api').SiteConfig; user: User }) {
   const { t } = useLang();
   const { data, err, load } = useData<import('./api').Payment[]>('/payments');
-  const [phone, setPhone] = useState(''); const [amount, setAmount] = useState('');
+  const [plan, setPlan] = useState<'pro' | 'advanced' | 'business'>('pro');
+  const [phone, setPhone] = useState(''); const [amount, setAmount] = useState(String(PLAN_PRICES_EGP.pro));
   const [note, setNote] = useState(''); const [file, setFile] = useState<File | null>(null);
   const [error, setError] = useState(''); const [busy, setBusy] = useState(false); const [ok, setOk] = useState(false);
+  const choosePlan = (p: 'pro' | 'advanced' | 'business') => { setPlan(p); setAmount(String(PLAN_PRICES_EGP[p])); };
   const submit = async (e: React.FormEvent) => {
     e.preventDefault(); setBusy(true); setError(''); setOk(false);
     try {
       if (!file) throw new Error(t('pay_need_screenshot'));
       const screenshot_data_url = await fileToDataUrl(file);
-      await api('/payments', 'POST', { phone_from: phone, amount, note, screenshot_data_url });
-      setPhone(''); setAmount(''); setNote(''); setFile(null); setOk(true); load();
+      await api('/payments', 'POST', { phone_from: phone, amount, requested_plan: plan, note, screenshot_data_url });
+      setPhone(''); setNote(''); setFile(null); setOk(true); load();
     } catch (x) { setError(msg(x)); } finally { setBusy(false); }
   };
   const statusTag = (s: string) => s === 'approved' ? 'confirmed' : s === 'rejected' ? 'critical' : 'potential';
   return (<>
     <h1>{t('pay_title')}</h1>
+    <p className="muted">{t('pay_current_plan').replace('{plan}', t(`pay_plan_${user.plan || 'free'}`))}
+      {user.plan && user.plan !== 'free' && user.plan_expires_at && <> &middot; {t('pay_expires')} {new Date(user.plan_expires_at).toLocaleDateString()}</>}
+    </p>
     <section className="card">
       <p>{t('pay_instructions')}</p>
       {site.payment_receive_number
         ? <pre>{site.payment_receive_number}</pre>
         : <p className="muted">{t('pay_no_number')}</p>}
       <form onSubmit={submit}>
+        <label>{t('pay_choose_plan')}
+          <select value={plan} onChange={(e) => choosePlan(e.target.value as any)}>
+            <option value="pro">{t('pay_plan_pro')} -- {PLAN_PRICES_EGP.pro} EGP</option>
+            <option value="advanced">{t('pay_plan_advanced')} -- {PLAN_PRICES_EGP.advanced} EGP</option>
+            <option value="business">{t('pay_plan_business')} -- {PLAN_PRICES_EGP.business} EGP</option>
+          </select>
+        </label>
         <label>{t('pay_phone')}<input required placeholder="01xxxxxxxxx" value={phone} onChange={(e) => setPhone(e.target.value)} /></label>
         <label>{t('pay_amount')}<input required placeholder="99.00" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} /></label>
         <label>{t('pay_screenshot')}<input required type="file" accept="image/png,image/jpeg,image/webp" onChange={(e) => setFile(e.target.files?.[0] ?? null)} /></label>
@@ -181,7 +200,7 @@ function Payment({ site }: { site: import('./api').SiteConfig }) {
     {!data ? <p className={err ? 'error' : 'muted'}>{err || t('dash_loading')}</p> : data.length === 0 ? <p className="muted">{t('dash_none')}</p> : (
       <ul className="rows">{data.map((p) => (
         <li key={p.id}>
-          <span className="title"><span className={`tag ${statusTag(p.status)}`}>{t(`pay_status_${p.status}`)}</span> {p.amount} EGP &middot; {p.phone_from}</span>
+          <span className="title"><span className={`tag ${statusTag(p.status)}`}>{t(`pay_status_${p.status}`)}</span> {t(`pay_plan_${p.requested_plan}`)} &middot; {p.amount} EGP &middot; {p.phone_from}</span>
           <span className="status">{new Date(p.created_at).toLocaleString()}</span>
         </li>))}
       </ul>
@@ -205,7 +224,7 @@ function AdminPayments() {
       <ul className="rows">{data.map((p) => (
         <li key={p.id}>
           <img className="thumb" src={`/api/admin/payments/${p.id}/screenshot`} alt={t('pay_screenshot')} />
-          <span className="title">{p.email} &middot; {p.amount} EGP &middot; {p.phone_from}
+          <span className="title">{p.email} &middot; {t(`pay_plan_${p.requested_plan}`)} ({p.amount} EGP) &middot; {p.phone_from}
             {p.note && <> &middot; {p.note}</>}
           </span>
           <span className="status">
@@ -336,7 +355,7 @@ function AppInner() {
           <LangToggle />
         </nav>
       </header>
-      <main>{scanId ? <Report id={Number(scanId)} /> : historyId ? <History id={Number(historyId)} /> : route === 'targets' ? <Targets /> : route === 'payment' ? <Payment site={site} /> : route === 'admin' && user.role === 'admin' ? <Admin /> : PAGES.includes(route) ? <Page route={route} site={site} /> : <><Dashboard /><AdSlot site={site} /></>}</main>
+      <main>{scanId ? <Report id={Number(scanId)} /> : historyId ? <History id={Number(historyId)} /> : route === 'targets' ? <Targets user={user} /> : route === 'payment' ? <Payment site={site} user={user} /> : route === 'admin' && user.role === 'admin' ? <Admin /> : PAGES.includes(route) ? <Page route={route} site={site} /> : <><Dashboard /><AdSlot site={site} /></>}</main>
       <Footer />
     </div>
   );

@@ -44,8 +44,9 @@ def test_decode_rejects_oversized_image():
     with pytest.raises(ValueError):
         decode_screenshot(data_url(big))
 
-def screenshot_json(phone="01012345678", amount="99.00", note=""):
-    return {"phone_from": phone, "amount": amount, "screenshot_data_url": data_url(PNG), "note": note}
+def screenshot_json(phone="01012345678", amount="99.00", requested_plan="pro", note=""):
+    return {"phone_from": phone, "amount": amount, "requested_plan": requested_plan,
+            "screenshot_data_url": data_url(PNG), "note": note}
 
 def test_submit_payment_notifies_admin_and_lists_for_owner(make_app, monkeypatch):
     sent = []
@@ -78,18 +79,22 @@ def test_submit_payment_rate_limited(app):
         assert c.post("/api/payments", json=screenshot_json()).status_code == 200
     assert c.post("/api/payments", json=screenshot_json()).status_code == 429
 
+def login_as_admin(app, email):
+    admin = signup(app, email)
+    app.state.db.all("UPDATE users SET role='admin' WHERE email=$1", email)
+    admin.headers["x-csrf-token"] = admin.post("/api/login", json={"email": email, "password": "correct horse battery"}).json()["csrf"]
+    return admin
+
 def test_admin_sees_payment_screenshot_and_can_review(app):
     payer = signup(app, "payer5@example.com")
-    r = payer.post("/api/payments", json=screenshot_json(amount="199.00"))
+    r = payer.post("/api/payments", json=screenshot_json(amount="199.00", requested_plan="advanced"))
     pay_id = r.json()["id"]
 
-    admin = signup(app, "admin5@example.com")
-    app.state.db.all("UPDATE users SET role='admin' WHERE email='admin5@example.com'")
-    admin.headers["x-csrf-token"] = admin.post("/api/login", json={"email": "admin5@example.com", "password": "correct horse battery"}).json()["csrf"]
-
+    admin = login_as_admin(app, "admin5@example.com")
     listed = admin.get("/api/admin/payments").json()
     mine = [p for p in listed if p["id"] == pay_id][0]
-    assert mine["email"] == "payer5@example.com" and float(mine["amount"]) == 199.0 and mine["status"] == "pending"
+    assert (mine["email"] == "payer5@example.com" and float(mine["amount"]) == 199.0
+            and mine["status"] == "pending" and mine["requested_plan"] == "advanced")
 
     shot = admin.get(f"/api/admin/payments/{pay_id}/screenshot")
     assert shot.status_code == 200 and shot.headers["content-type"] == "image/png" and shot.content == PNG
@@ -105,3 +110,29 @@ def test_non_admin_cannot_see_or_review_payments(app):
     assert payer.get("/api/admin/payments").status_code == 403
     assert payer.get(f"/api/admin/payments/{pay_id}/screenshot").status_code == 403
     assert payer.post(f"/api/admin/payments/{pay_id}/review", json={"decision": "approved"}).status_code == 403
+
+def test_approving_a_payment_raises_the_users_plan_and_target_limit(app):
+    payer = signup(app, "payer7@example.com")
+    me_before = payer.get("/api/me").json()
+    assert me_before["plan"] == "free" and me_before["targets_limit"] == 3
+
+    pay_id = payer.post("/api/payments", json=screenshot_json(amount="399.00", requested_plan="business")).json()["id"]
+    admin = login_as_admin(app, "admin7@example.com")
+    assert admin.post(f"/api/admin/payments/{pay_id}/review", json={"decision": "approved"}).status_code == 200
+
+    me_after = payer.get("/api/me").json()
+    assert me_after["plan"] == "business" and me_after["targets_limit"] == 100 and me_after["plan_expires_at"]
+
+def test_rejecting_a_payment_does_not_change_the_plan(app):
+    payer = signup(app, "payer8@example.com")
+    pay_id = payer.post("/api/payments", json=screenshot_json()).json()["id"]
+    admin = login_as_admin(app, "admin8@example.com")
+    assert admin.post(f"/api/admin/payments/{pay_id}/review", json={"decision": "rejected"}).status_code == 200
+    assert payer.get("/api/me").json()["plan"] == "free"
+
+def test_free_plan_is_capped_at_three_targets(app):
+    c = signup(app, "payer9@example.com")
+    for i in range(3):
+        assert c.post("/api/targets", json={"url": f"https://site{i}.example", "authorized": True}).status_code == 200
+    r = c.post("/api/targets", json={"url": "https://site4.example", "authorized": True})
+    assert r.status_code == 409 and "plan" in r.json()["error"].lower()

@@ -1,4 +1,5 @@
 import base64, binascii, json, logging, os, re, secrets, threading
+from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -39,10 +40,24 @@ class ChatTurn(Strict):
 class ChatRequest(Strict):
     question: str = Field(min_length=1, max_length=2000)
     history: list[ChatTurn] = Field(default_factory=list, max_length=20)
+PLAN_PRICES_EGP = {"pro": 99, "advanced": 199, "business": 399}
+PLAN_TARGET_LIMITS = {"free": 3, "pro": 10, "advanced": 25, "business": 100}
+PLAN_DURATION_DAYS = 30
+
+def effective_plan(user_row) -> str:
+    """A paid plan lapses back to 'free' once its expiry has passed. Checked lazily, here,
+    on every request that cares -- not by a cron job that downgrades accounts in the
+    background, which would need yet another always-on worker."""
+    plan, exp = user_row.get("plan") or "free", user_row.get("plan_expires_at")
+    if plan != "free" and exp is not None and exp < datetime.now(timezone.utc):
+        return "free"
+    return plan
+
 class PaymentSubmission(Strict):
     # Egyptian mobile prefixes (010/011/012/015), as used by Orange Cash, Vodafone Cash, etc.
     phone_from: str = Field(pattern=r"^01[0125]\d{8}$")
     amount: str = Field(pattern=r"^\d{1,6}(\.\d{1,2})?$")  # a string, not float: exact money, no rounding surprises
+    requested_plan: str = Field(pattern="^(pro|advanced|business)$")
     screenshot_data_url: str = Field(min_length=20, max_length=2_900_000)  # ~2MB image, base64-inflated
     note: str = Field(default="", max_length=300)
 class PaymentReview(Strict):
@@ -148,7 +163,7 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
         if not tok or "\0" in tok or len(tok) > 100: return None
         return db.one("""UPDATE sessions s SET last_seen=now() FROM users u WHERE s.token_hash=$1 AND u.id=s.user_id
             AND s.last_seen > now() - interval '2 hours' AND s.created_at > now() - interval '24 hours'
-            RETURNING s.user_id, s.csrf, s.token_hash, u.email, u.role""", security.token_hash(tok))
+            RETURNING s.user_id, s.csrf, s.token_hash, u.email, u.role, u.plan, u.plan_expires_at""", security.token_hash(tok))
 
     def require_admin(user):
         if user["role"] != "admin": raise ApiError(403, "Admin access required")
@@ -196,11 +211,19 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
         if v > 2**62: raise ApiError(404, "Not found")
         return v
 
-    def start_session(req, user_id, email, role="user"):
+    def me_payload(user_id, email, role, plan, plan_expires_at):
+        plan = effective_plan({"plan": plan, "plan_expires_at": plan_expires_at})
+        used = db.one("SELECT count(*) AS n FROM targets WHERE user_id=$1", user_id)["n"]
+        return {"email": email, "role": role, "plan": plan, "plan_expires_at": plan_expires_at,
+                "targets_used": used, "targets_limit": PLAN_TARGET_LIMITS[plan]}
+
+    def start_session(req, user_id, email, role="user", plan="free", plan_expires_at=None):
         tok, csrf = security.new_token(), security.new_token()
         db.all("DELETE FROM sessions WHERE last_seen < now() - interval '2 hours'")
         db.all("INSERT INTO sessions (token_hash, user_id, csrf) VALUES ($1,$2,$3)", security.token_hash(tok), user_id, csrf)
-        resp = JSONResponse({"email": email, "csrf": csrf, "role": role})
+        payload = me_payload(user_id, email, role, plan, plan_expires_at)
+        payload["csrf"] = csrf
+        resp = JSONResponse(payload)
         resp.set_cookie(cookie, tok, max_age=86400, httponly=True, secure=cfg.production, samesite="strict", path="/")
         return resp
 
@@ -226,7 +249,7 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
         if "\0" in email: raise ApiError(422, "Invalid input")
         limit(f"login-ip:{client_ip(req)}", 20, 900)
         limit(f"login-acct:{email}", 8, 900)
-        u = db.one("SELECT id, password_hash, role FROM users WHERE email=$1", email)
+        u = db.one("SELECT id, password_hash, role, plan, plan_expires_at FROM users WHERE email=$1", email)
         if not security.verify_password(d.password, u["password_hash"] if u else None):
             audit(req, u["id"] if u else None, "login_failed")
             raise ApiError(401, "Wrong email or password")
@@ -234,7 +257,7 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
         if email in cfg.admin_emails and role != "admin":  # ADMIN_EMAILS added after this account existed
             db.all("UPDATE users SET role='admin' WHERE id=$1", u["id"]); role = "admin"
         audit(req, u["id"], "login")
-        return start_session(req, u["id"], email, role)
+        return start_session(req, u["id"], email, role, u["plan"], u["plan_expires_at"])
 
     @api()
     def logout(req, user, _):
@@ -244,7 +267,10 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
         return resp
 
     @api()
-    def me(req, user, _): return {"email": user["email"], "csrf": user["csrf"], "role": user["role"]}
+    def me(req, user, _):
+        payload = me_payload(user["user_id"], user["email"], user["role"], user["plan"], user["plan_expires_at"])
+        payload["csrf"] = user["csrf"]
+        return payload
 
     def target_view(t):
         return {"id": t["id"], "host": t["host"], "verified": bool(t["verified_at"]), "method": t["method"],
@@ -261,9 +287,10 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
         if not d.authorized: raise ApiError(422, "Confirm that you own this site or are authorized to test it")
         try: host = host_from_input(d.url)
         except BlockedTarget as e: raise ApiError(422, str(e))
-        limit(f"target:{user['user_id']}", 20, 3600)
-        if db.one("SELECT count(*) AS n FROM targets WHERE user_id=$1", user["user_id"])["n"] >= 20:
-            raise ApiError(409, "Target limit reached")
+        limit(f"target:{user['user_id']}", 20, 3600)  # anti-abuse rate limit, separate from the plan's total cap below
+        cap = PLAN_TARGET_LIMITS[effective_plan(user)]
+        if db.one("SELECT count(*) AS n FROM targets WHERE user_id=$1", user["user_id"])["n"] >= cap:
+            raise ApiError(409, f"Target limit reached for your plan ({cap})")
         try:
             t = db.one("INSERT INTO targets (user_id, host, token) VALUES ($1,$2,$3) RETURNING *", user["user_id"], host, secrets.token_hex(20))
         except UniqueViolation:
@@ -419,26 +446,28 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
             mime, raw = decode_screenshot(d.screenshot_data_url)
         except ValueError as e:
             raise ApiError(422, str(e))
-        row = db.one("""INSERT INTO payments (user_id, phone_from, amount, screenshot, screenshot_mime, note)
-                         VALUES ($1,$2,$3,$4,$5,$6) RETURNING id, status, created_at""",
-                      user["user_id"], d.phone_from, Decimal(d.amount), raw, mime, d.note.strip())
-        audit(req, user["user_id"], "payment_submitted", f"{d.amount} EGP from {d.phone_from}")
+        row = db.one("""INSERT INTO payments (user_id, phone_from, amount, requested_plan, screenshot, screenshot_mime, note)
+                         VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id, status, created_at""",
+                      user["user_id"], d.phone_from, Decimal(d.amount), d.requested_plan, raw, mime, d.note.strip())
+        audit(req, user["user_id"], "payment_submitted", f"{d.requested_plan} plan, {d.amount} EGP from {d.phone_from}")
+        expected = PLAN_PRICES_EGP[d.requested_plan]
+        mismatch = "" if Decimal(d.amount) == expected else f" (expected {expected} EGP for this plan -- double check before approving)"
         alerter.notify("BLACK SIGNAL: New payment submitted",
-                        f"{user['email']} says they sent {d.amount} EGP from {d.phone_from}.\n"
+                        f"{user['email']} requests the {d.requested_plan} plan ({d.amount} EGP from {d.phone_from}){mismatch}.\n"
                         f"Review it in the admin panel (payment #{row['id']}).")
         return row
 
     @api()
     def my_payments(req, user, _):
         # amount::text -- NUMERIC comes back as a Decimal, which the JSON encoder can't serialize
-        return db.all("""SELECT id, phone_from, amount::text AS amount, status, note, created_at, reviewed_at
+        return db.all("""SELECT id, phone_from, amount::text AS amount, requested_plan, status, note, created_at, reviewed_at
                           FROM payments WHERE user_id=$1 ORDER BY id DESC""", user["user_id"])
 
     @api()
     def admin_payments(req, user, _):
         require_admin(user)
-        return db.all("""SELECT p.id, p.user_id, u.email, p.phone_from, p.amount::text AS amount, p.screenshot_mime,
-                                 p.status, p.note, p.created_at, p.reviewed_at
+        return db.all("""SELECT p.id, p.user_id, u.email, p.phone_from, p.amount::text AS amount, p.requested_plan,
+                                 p.screenshot_mime, p.status, p.note, p.created_at, p.reviewed_at
                           FROM payments p JOIN users u ON u.id = p.user_id
                           ORDER BY p.id DESC LIMIT 200""")
 
@@ -454,11 +483,16 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
         require_admin(user)
         target = pid(req)
         row = db.one("""UPDATE payments SET status=$1, note=$2, reviewed_at=now(), reviewed_by=$3
-                         WHERE id=$4 AND status='pending' RETURNING id, status""",
+                         WHERE id=$4 AND status='pending' RETURNING id, status, user_id, requested_plan""",
                       d.decision, d.note.strip(), user["user_id"], target)
         if not row: raise ApiError(404, "Not found or already reviewed")
-        audit(req, user["user_id"], f"payment_{d.decision}", f"payment #{target}")
-        return row
+        if d.decision == "approved":
+            # Manual review grants the plan directly -- there's no automated billing here, so
+            # this *is* the moment of purchase as far as the app is concerned.
+            db.all("UPDATE users SET plan=$1, plan_expires_at=now() + make_interval(days => $2) WHERE id=$3",
+                   row["requested_plan"], PLAN_DURATION_DAYS, row["user_id"])
+        audit(req, user["user_id"], f"payment_{d.decision}", f"payment #{target} -> {row['requested_plan']}")
+        return {"id": row["id"], "status": row["status"]}
 
     async def health(req):
         try:

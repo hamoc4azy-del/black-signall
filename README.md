@@ -61,19 +61,30 @@ both of:
 Admins can see monitoring status and incident history in the Admin page of the app itself
 (`/api/admin/incidents`), without needing either channel configured.
 
-## Manual payments (bank/mobile-wallet transfer)
-A logged-in user can go to the Payment page, see the receiving number, and submit a screenshot
-of their transfer plus the number they sent from and the amount. Nothing is charged
+## Manual payments and plans (bank/mobile-wallet transfer)
+A logged-in user can go to the Payment page, pick a plan, see the receiving number, and submit a
+screenshot of their transfer plus the number they sent from and the amount. Nothing is charged
 automatically -- this just records the submission and pings an admin (reusing the same
 Telegram/email channels as the uptime alerts above, if configured) so they can check it against
 their real bank/wallet statement and approve or reject it from the Admin page. Set
 `PAYMENT_RECEIVE_NUMBER` to the number you want shown to users; leave it unset and the page tells
 users to contact you instead.
 
-There is deliberately no subscription/plan system wired to this yet -- approving a payment records
-that decision (visible to the user and in the audit log) but doesn't unlock anything by itself,
-since no plan tiers exist in the database yet. That's a separate decision (simple license keys vs.
-a fuller plans/billing system) still pending.
+Approving a payment raises that user's plan for 30 days and raises how many targets they can add:
+
+| Plan     | Price (EGP) | Targets |
+|----------|-------------|---------|
+| Free     | --          | 3       |
+| Pro      | 99          | 10      |
+| Advanced | 199         | 25      |
+| Business | 399         | 100     |
+
+The plan lapses back to Free automatically once it expires (checked when needed, no background job
+required). These limits and prices are plain constants in `backend/app/main.py`
+(`PLAN_TARGET_LIMITS`, `PLAN_PRICES_EGP`, `PLAN_DURATION_DAYS`) -- change them there if you want
+different tiers, limits, or a longer/shorter billing period. There is still no automated
+billing/renewal reminder system; a lapsed plan is only caught the next time it's used, and renewal
+is the same manual-transfer flow as the first purchase.
 
 ## Database hardening
 - **TLS in transit**: in production, `DATABASE_URL` is rewritten to add `?sslmode=require` if it

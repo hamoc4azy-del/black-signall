@@ -1,7 +1,8 @@
 CREATE TABLE IF NOT EXISTS users (
   id BIGSERIAL PRIMARY KEY, email TEXT NOT NULL UNIQUE CHECK (char_length(email) <= 254),
   password_hash TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('user','admin')),
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now());
+  plan TEXT NOT NULL DEFAULT 'free' CHECK (plan IN ('free','pro','advanced','business')),
+  plan_expires_at TIMESTAMPTZ, created_at TIMESTAMPTZ NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS sessions (
   token_hash TEXT PRIMARY KEY, user_id BIGINT NOT NULL REFERENCES users ON DELETE CASCADE,
   csrf TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now(), last_seen TIMESTAMPTZ NOT NULL DEFAULT now());
@@ -29,6 +30,7 @@ CREATE TABLE IF NOT EXISTS payments (
   id BIGSERIAL PRIMARY KEY, user_id BIGINT NOT NULL REFERENCES users ON DELETE CASCADE,
   phone_from TEXT NOT NULL, amount NUMERIC(10,2) NOT NULL CHECK (amount > 0),
   screenshot BYTEA NOT NULL, screenshot_mime TEXT NOT NULL,
+  requested_plan TEXT NOT NULL CHECK (requested_plan IN ('pro','advanced','business')),
   status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected')),
   note TEXT NOT NULL DEFAULT '', reviewed_at TIMESTAMPTZ, reviewed_by BIGINT REFERENCES users,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now());
@@ -37,3 +39,5 @@ CREATE INDEX IF NOT EXISTS payments_user ON payments (user_id, id DESC);
 -- Safe to re-run: CREATE TABLE above only fires on a brand new database, so an already-
 -- deployed `users` table (from before `role` existed) needs its own idempotent migration.
 ALTER TABLE users ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'user';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS plan TEXT NOT NULL DEFAULT 'free';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS plan_expires_at TIMESTAMPTZ;
