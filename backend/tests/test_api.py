@@ -31,6 +31,22 @@ def test_csrf_origin_and_content_type(app):
     assert c.post("/api/targets", content="a=b", headers={"content-type": "application/x-www-form-urlencoded"}).status_code == 415
     assert client(app).post("/api/login", json={}, headers={"origin": "null"}).status_code == 403
 
+def test_origin_check_accepts_the_requests_own_host_off_the_canonical_domain(make_app):
+    # Covers Vercel preview deployments: PUBLIC_ORIGIN pins one canonical domain, but
+    # every preview build gets its own *.vercel.app hostname, so pinning only to
+    # PUBLIC_ORIGIN would 403 every preview build's own register/login calls.
+    from starlette.testclient import TestClient
+    a = make_app(public_origin="https://canonical.example")
+    c = TestClient(a, base_url="https://preview-xyz.vercel.app",
+                    headers={"origin": "https://preview-xyz.vercel.app"})
+    r = c.post("/api/register", json={"email": "a@example.com", "password": "correct horse battery"})
+    assert r.status_code == 200, r.text
+    c.headers["x-csrf-token"] = r.json()["csrf"]
+    # A foreign origin is still refused even though the Host matches.
+    assert add(c, "https://demo.example.com").status_code == 200
+    assert c.post("/api/targets", json={"url": "https://demo2.example.com", "authorized": True},
+                   headers={"origin": "https://evil.com"}).status_code == 403
+
 def test_validation_and_sql_injection(app):
     c = signup(app)
     assert c.post("/api/targets", json={"url": "demo.example.com", "authorized": True, "user_id": 2}).status_code == 422

@@ -15,7 +15,8 @@ def make_app():
     factory = fakesite.start()
     apps = []
     def make(**over):
-        app = create_app(Config(DB_URL, True, ORIGIN, **over), fetcher_factory=factory, dns_query=fakesite.dns_query)
+        origin = over.pop("public_origin", ORIGIN)
+        app = create_app(Config(DB_URL, True, origin, **over), fetcher_factory=factory, dns_query=fakesite.dns_query)
         apps.append(app); return app
     yield make
     for a in apps:

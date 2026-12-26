@@ -185,7 +185,13 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
                         limit(f"ip:{client_ip(req)}", 240, 60)
                         if unsafe:
                             origin = req.headers.get("origin")
-                            if cfg.public_origin and origin != cfg.public_origin: raise ApiError(403, "Origin not allowed")
+                            host = req.headers.get("host", "")
+                            # A request is also fine when its Origin is simply this same deployment,
+                            # whatever hostname that happens to be (PUBLIC_ORIGIN covers the one
+                            # canonical domain; Vercel preview deployments get a fresh hostname per
+                            # deploy, so pinning only to PUBLIC_ORIGIN would 403 every preview build).
+                            if (cfg.public_origin and origin != cfg.public_origin
+                                    and origin != f"https://{host}"): raise ApiError(403, "Origin not allowed")
                             if req.headers.get("content-type", "").split(";")[0].strip() != "application/json":
                                 raise ApiError(415, "JSON required")
                         user = session_for(req) if auth else None
