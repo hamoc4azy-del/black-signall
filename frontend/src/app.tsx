@@ -106,18 +106,16 @@ function Targets({ user }: { user: User }) {
     {(error || err) && <p className="error" role="alert">{error || err}</p>}
     {data?.map((tg) => (
       <section className="card" key={tg.id}>
-        <div className="head"><h3>{tg.host}</h3><span className={'tag ' + (tg.verified ? 'confirmed' : 'potential')}>{tg.verified ? `${t('tgt_verified_by')} ${tg.method}` : t('tgt_not_verified')}</span></div>
-        {!tg.verified && <>
-          <p>{t('tgt_prove')} <b>{t('tgt_one')}</b> {t('tgt_of_these')}</p>
-          <h4>{t('tgt_opt3')}</h4><pre>{tg.meta_tag}</pre><p className="muted">{t('tgt_opt3_hint')}</p>
-          <h4>{t('tgt_opt1')}</h4><pre>{tg.txt_name}  TXT  "{tg.proof}"</pre>
-          <h4>{t('tgt_opt2')}</h4><pre>{tg.file_url}{'\n\n'}{tg.proof}</pre>
-        </>}
+        <div className="head"><h3>{tg.host}</h3>
+          <span className={'tag ' + (tg.status === 'approved' ? 'confirmed' : tg.status === 'rejected' ? 'critical' : 'potential')}>
+            {t(`tgt_status_${tg.status}`)}
+          </span>
+        </div>
+        {tg.status === 'pending' && <p className="muted">{t('tgt_pending_hint')}</p>}
+        {tg.status === 'rejected' && <p className="error">{tg.note || t('tgt_rejected_hint')}</p>}
         <div className="actions">
-          {tg.verified
-            ? <button disabled={busy} onClick={() => run(async () => { setScanning(tg.host); try { const r = await api<{ id: number }>('/scans', 'POST', { target_id: tg.id }); location.hash = `scan/${r.id}`; } finally { setScanning(''); } })}>{t('tgt_start_scan')}</button>
-            : <button disabled={busy} onClick={() => run(() => api(`/targets/${tg.id}/verify`, 'POST'))}>{t('tgt_verify')}</button>}
-          {tg.verified && <a className="ghost button" href={`#history/${tg.id}`}>{t('hist_title')}</a>}
+          {tg.status === 'approved' && <button disabled={busy} onClick={() => run(async () => { setScanning(tg.host); try { const r = await api<{ id: number }>('/scans', 'POST', { target_id: tg.id }); location.hash = `scan/${r.id}`; } finally { setScanning(''); } })}>{t('tgt_start_scan')}</button>}
+          {tg.status === 'approved' && <a className="ghost button" href={`#history/${tg.id}`}>{t('hist_title')}</a>}
           <button className="ghost" disabled={busy} onClick={() => confirm(`${t('tgt_remove_confirm')} ${tg.host}?`) && run(() => api(`/targets/${tg.id}`, 'DELETE'))}>{t('tgt_remove')}</button>
         </div>
       </section>))}
@@ -176,9 +174,13 @@ function Payment({ site, user }: { site: import('./api').SiteConfig; user: User 
     </p>
     <section className="card">
       <p>{t('pay_instructions')}</p>
-      {site.payment_receive_number
-        ? <pre>{site.payment_receive_number}</pre>
-        : <p className="muted">{t('pay_no_number')}</p>}
+      {site.payment_receive_number ? (<>
+        <div className="pay-methods">
+          <span className="pay-method pay-method-instapay">InstaPay</span>
+          <span className="pay-method pay-method-orange">Orange Cash</span>
+        </div>
+        <pre>{site.payment_receive_number}</pre>
+      </>) : <p className="muted">{t('pay_no_number')}</p>}
       <form onSubmit={submit}>
         <label>{t('pay_choose_plan')}
           <select value={plan} onChange={(e) => choosePlan(e.target.value as any)}>
@@ -242,6 +244,38 @@ function AdminPayments() {
   </>);
 }
 
+function AdminTargets() {
+  const { t } = useLang();
+  const { data, err, load } = useData<import('./api').AdminTarget[]>('/admin/targets');
+  const [busy, setBusy] = useState<number | null>(null); const [error, setError] = useState('');
+  const review = async (id: number, decision: 'approved' | 'rejected') => {
+    setBusy(id); setError('');
+    try { await api(`/admin/targets/${id}/review`, 'POST', { decision }); load(); }
+    catch (x) { setError(msg(x)); } finally { setBusy(null); }
+  };
+  if (!data) return <p className={err ? 'error' : 'muted'}>{err || t('dash_loading')}</p>;
+  return (<>
+    {error && <p className="error" role="alert">{error}</p>}
+    {data.length === 0 ? <p className="muted">{t('dash_none')}</p> : (
+      <ul className="rows">{data.map((tg) => (
+        <li key={tg.id}>
+          <span className="title">{tg.host} &middot; {tg.email}</span>
+          <span className="status">
+            <span className={`tag ${tg.status === 'approved' ? 'confirmed' : tg.status === 'rejected' ? 'critical' : 'potential'}`}>{t(`tgt_status_${tg.status}`)}</span>
+            {' '}{new Date(tg.created_at).toLocaleString()}
+          </span>
+          {tg.status === 'pending' && (
+            <div className="actions">
+              <a className="ghost button" href={`https://${tg.host}`} target="_blank" rel="noreferrer noopener">{t('admin_tgt_visit')}</a>
+              <button disabled={busy === tg.id} onClick={() => review(tg.id, 'approved')}>{t('admin_tgt_approve')}</button>
+              <button className="ghost" disabled={busy === tg.id} onClick={() => review(tg.id, 'rejected')}>{t('admin_tgt_reject')}</button>
+            </div>)}
+        </li>))}
+      </ul>
+    )}
+  </>);
+}
+
 function Admin() {
   const { t } = useLang();
   const stats = useData<import('./api').AdminStats>('/admin/stats');
@@ -284,6 +318,8 @@ function Admin() {
         </ul>
       ) : <p className="muted">{t('admin_no_incidents')}</p>}
     </>) : <p className={incidents.err ? 'error' : 'muted'}>{incidents.err || t('dash_loading')}</p>}
+    <h2>{t('admin_tgt_requests')}</h2>
+    <AdminTargets />
     <h2>{t('admin_payments')}</h2>
     <AdminPayments />
   </>);

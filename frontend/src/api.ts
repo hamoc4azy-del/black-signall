@@ -6,7 +6,7 @@ export interface Summary { counts: Record<Severity, number>; score: number; conf
 export interface Scan { id: number; host: string; status: 'queued' | 'running' | 'completed' | 'failed'; progress: number;
   stage: string; error: string | null; created_at: string; summary?: Summary;
   result?: { findings: Finding[]; summary: Summary; notes: string[]; modules_completed: string[]; tls: Record<string, string | number>; resolved?: Finding[] } | null; }
-export interface Target { id: number; host: string; verified: boolean; method: string | null; txt_name: string; proof: string; file_url: string; meta_tag: string; }
+export interface Target { id: number; host: string; status: 'pending' | 'approved' | 'rejected'; note: string; created_at: string; reviewed_at: string | null; }
 export interface HistoryEntry { id: number; status: string; created_at: string; finished_at: string | null; summary?: Summary | null; }
 export interface User {
   email: string; csrf: string; role?: 'user' | 'admin';
@@ -28,6 +28,7 @@ export interface Payment {
   status: 'pending' | 'approved' | 'rejected'; note: string; created_at: string; reviewed_at: string | null;
 }
 export interface AdminPayment extends Payment { user_id: number; email: string; screenshot_mime: string; }
+export interface AdminTarget extends Target { user_id: number; email: string; }
 
 let csrf = '';
 export const setCsrf = (t: string) => { csrf = t; };

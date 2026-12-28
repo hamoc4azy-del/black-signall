@@ -14,7 +14,7 @@ from starlette.staticfiles import StaticFiles
 from scanner import dnsclient
 from scanner.engine import run_scan, ScanFailed, diff_against
 from scanner.net import SafeFetcher, BlockedTarget, FetchError, normalize_host
-from . import authorization, monitor, security
+from . import monitor, security
 from .config import Config
 from .db import Database, UniqueViolation
 from .explain import explain, chat
@@ -63,6 +63,9 @@ class PaymentSubmission(Strict):
     screenshot_data_url: str = Field(min_length=20, max_length=2_900_000)  # ~2MB image, base64-inflated
     note: str = Field(default="", max_length=300)
 class PaymentReview(Strict):
+    decision: str = Field(pattern="^(approved|rejected)$")
+    note: str = Field(default="", max_length=300)
+class TargetReview(Strict):
     decision: str = Field(pattern="^(approved|rejected)$")
     note: str = Field(default="", max_length=300)
 
@@ -281,10 +284,8 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
         return payload
 
     def target_view(t):
-        return {"id": t["id"], "host": t["host"], "verified": bool(t["verified_at"]), "method": t["method"],
-                "txt_name": f"_blacksignal.{t['host']}", "proof": authorization.proof(t["token"]),
-                "file_url": f"https://{t['host']}/.well-known/black-signal.txt",
-                "meta_tag": f'<meta name="black-signal-verify" content="{t["token"]}">'}
+        return {"id": t["id"], "host": t["host"], "status": t["status"], "note": t["note"],
+                "created_at": t["created_at"], "reviewed_at": t["reviewed_at"]}
 
     @api()
     def list_targets(req, user, _):
@@ -304,23 +305,18 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
         except UniqueViolation:
             raise ApiError(409, "Target already added")
         audit(req, user["user_id"], "target_added", host)
+        # Ownership is no longer checked automatically (no more DNS/meta-tag/file proof) --
+        # an admin has to look at the site and approve or reject the claim by hand, same as a
+        # manual payment review. Ping the admin the same way submit_payment() does below.
+        alerter.notify("BLACK SIGNAL: New ownership request",
+                        f"{user['email']} claims ownership of {host} and is waiting for review.\n"
+                        f"Review it in the admin panel (target #{t['id']}).")
         return target_view(t)
 
     def own_target(user, tid):
         t = db.one("SELECT * FROM targets WHERE id=$1 AND user_id=$2", tid, user["user_id"])
         if not t: raise ApiError(404, "Not found")
         return t
-
-    def owns(t): return authorization.check_ownership(t["host"], t["token"], dns_query, fetcher_factory)
-
-    @api()
-    def verify_target(req, user, _):
-        t = own_target(user, pid(req))
-        limit(f"verify:{user['user_id']}", 20, 600)
-        method = owns(t)
-        audit(req, user["user_id"], "target_verified" if method else "target_verify_failed", t["host"])
-        if not method: raise ApiError(409, "Proof not found yet. DNS changes can take a while.")
-        return target_view(db.one("UPDATE targets SET verified_at=now(), method=$1 WHERE id=$2 RETURNING *", method, t["id"]))
 
     @api()
     def delete_target(req, user, _):
@@ -359,12 +355,9 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
     @api(NewScan)
     def create_scan(req, user, d):
         t = own_target(user, d.target_id)
-        if not t["verified_at"]: raise ApiError(403, "Verify ownership before scanning")
+        if t["status"] != "approved": raise ApiError(403, "Wait for an admin to approve this target before scanning")
         limit(f"scan:{user['user_id']}", 10, 3600)
         limit(f"scan-host:{t['host']}", 6, 3600)
-        if not owns(t):  # re-checked every time: control of a domain can change
-            db.all("UPDATE targets SET verified_at=NULL, method=NULL WHERE id=$1", t["id"])
-            raise ApiError(403, "Ownership proof is no longer present. Verify again.")
         expire_stale_scans()
         try:
             s = db.one("INSERT INTO scans (user_id, host, status) VALUES ($1,$2,'queued') RETURNING id", user["user_id"], t["host"])
@@ -445,6 +438,30 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
         require_admin(user)
         return {"monitor_enabled": cfg.monitor_enabled,
                 "incidents": db.all("SELECT id, kind, detail, created_at FROM incidents ORDER BY id DESC LIMIT 100")}
+
+    @api()
+    def admin_targets(req, user, _):
+        require_admin(user)
+        # Pending requests first (oldest first, so the queue clears in order), then everything
+        # else newest first -- mirrors admin_payments below.
+        return db.all("""SELECT t.id, t.user_id, u.email, t.host, t.status, t.note, t.created_at, t.reviewed_at
+                          FROM targets t JOIN users u ON u.id = t.user_id
+                          ORDER BY (t.status = 'pending') DESC, t.id DESC LIMIT 200""")
+
+    @api(TargetReview)
+    def review_target(req, user, d):
+        require_admin(user)
+        tid = pid(req)
+        # Approving sets verified_at (create_scan no longer checks it, but it's what the
+        # scans/history UI and admin_stats' "verified" notion of a target still key off of).
+        row = db.one("""UPDATE targets SET status=$1, note=$2, reviewed_at=now(), reviewed_by=$3,
+                                verified_at = CASE WHEN $1 = 'approved' THEN now() ELSE NULL END,
+                                method = CASE WHEN $1 = 'approved' THEN 'admin_review' ELSE NULL END
+                         WHERE id=$4 AND status='pending' RETURNING id, status, host""",
+                      d.decision, d.note.strip(), user["user_id"], tid)
+        if not row: raise ApiError(404, "Not found or already reviewed")
+        audit(req, user["user_id"], f"target_{d.decision}", f"target #{tid} ({row['host']})")
+        return {"id": row["id"], "status": row["status"]}
 
     @api(PaymentSubmission, max_body=3_100_000)
     def submit_payment(req, user, d):
@@ -531,7 +548,6 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
         Route("/api/register", register, methods=["POST"]), Route("/api/login", login, methods=["POST"]),
         Route("/api/logout", logout, methods=["POST"]), Route("/api/me", me),
         Route("/api/targets", list_targets), Route("/api/targets", add_target, methods=["POST"]),
-        Route("/api/targets/{id:int}/verify", verify_target, methods=["POST"]),
         Route("/api/targets/{id:int}/history", target_history),
         Route("/api/targets/{id:int}", delete_target, methods=["DELETE"]),
         Route("/api/scans", list_scans), Route("/api/scans", create_scan, methods=["POST"]),
@@ -540,6 +556,8 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
         Route("/api/scans/{id:int}/findings/{index:int}/chat", chat_finding, methods=["POST"]),
         Route("/api/admin/stats", admin_stats), Route("/api/admin/users", admin_users),
         Route("/api/admin/incidents", admin_incidents),
+        Route("/api/admin/targets", admin_targets),
+        Route("/api/admin/targets/{id:int}/review", review_target, methods=["POST"]),
         Route("/api/payments", my_payments), Route("/api/payments", submit_payment, methods=["POST"]),
         Route("/api/admin/payments", admin_payments),
         Route("/api/admin/payments/{id:int}/screenshot", admin_payment_screenshot),

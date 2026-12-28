@@ -1,7 +1,6 @@
 import io, time
 from pypdf import PdfReader
-from tests import fakesite
-from tests.conftest import client, signup
+from tests.conftest import client, login_as_admin, signup
 
 def add(c, url="https://demo.example.com/path"):
     return c.post("/api/targets", json={"url": url, "authorized": True})
@@ -71,26 +70,42 @@ def test_internal_targets_refused(app):
         assert add(c, u).status_code == 422, u
     assert c.post("/api/targets", json={"url": "demo.example.com", "authorized": False}).status_code == 422
 
-def test_unverified_target_cannot_be_scanned(app):
-    c = signup(app); fakesite.Handler.token_line = "wrong"
+def test_unapproved_target_cannot_be_scanned(app):
+    c = signup(app)
     t = add(c).json()
+    assert t["status"] == "pending"
     assert c.post("/api/scans", json={"target_id": t["id"]}).status_code == 403
-    assert c.post(f"/api/targets/{t['id']}/verify", json={}).status_code == 409
 
-def test_meta_tag_ownership_verification(app):
-    c = signup(app); t = add(c).json()
-    fakesite.Handler.token_line = "wrong"  # the other two methods must not be satisfied
-    fakesite.Handler.meta_tag = ""
-    assert c.post(f"/api/targets/{t['id']}/verify", json={}).status_code == 409
-    fakesite.Handler.meta_tag = t["meta_tag"]
-    r = c.post(f"/api/targets/{t['id']}/verify", json={})
-    assert r.status_code == 200 and r.json()["method"] == "meta"
-    fakesite.Handler.meta_tag = ""  # cleanup for later tests
+def test_admin_can_approve_a_target_ownership_request(app):
+    c = signup(app, "owner1@example.com"); t = add(c).json()
+    admin = login_as_admin(app, "admin-t1@example.com")
+    listed = admin.get("/api/admin/targets").json()
+    mine = [x for x in listed if x["id"] == t["id"]][0]
+    assert mine["host"] == t["host"] and mine["email"] == "owner1@example.com" and mine["status"] == "pending"
+    rev = admin.post(f"/api/admin/targets/{t['id']}/review", json={"decision": "approved", "note": "checked, looks right"})
+    assert rev.status_code == 200 and rev.json()["status"] == "approved"
+    assert c.get("/api/targets").json()[0]["status"] == "approved"
+    # already reviewed -- can't be reviewed again
+    assert admin.post(f"/api/admin/targets/{t['id']}/review", json={"decision": "approved"}).status_code == 404
+
+def test_admin_can_reject_a_target_ownership_request(app):
+    c = signup(app, "owner2@example.com"); t = add(c).json()
+    admin = login_as_admin(app, "admin-t2@example.com")
+    rev = admin.post(f"/api/admin/targets/{t['id']}/review", json={"decision": "rejected", "note": "not yours"})
+    assert rev.status_code == 200 and rev.json()["status"] == "rejected"
+    got = c.get("/api/targets").json()[0]
+    assert got["status"] == "rejected" and got["note"] == "not yours"
+    assert c.post("/api/scans", json={"target_id": t["id"]}).status_code == 403
+
+def test_non_admin_cannot_see_or_review_target_requests(app):
+    c = signup(app, "owner3@example.com"); t = add(c).json()
+    assert c.get("/api/admin/targets").status_code == 403
+    assert c.post(f"/api/admin/targets/{t['id']}/review", json={"decision": "approved"}).status_code == 403
 
 def test_full_flow_and_isolation(app):
     c = signup(app); t = add(c).json()
-    fakesite.Handler.token_line = t["proof"]
-    assert c.post(f"/api/targets/{t['id']}/verify", json={}).json()["method"] == "file"
+    admin = login_as_admin(app, "admin-full@example.com")
+    assert admin.post(f"/api/admin/targets/{t['id']}/review", json={"decision": "approved"}).json()["status"] == "approved"
     sid = c.post("/api/scans", json={"target_id": t["id"]}).json()["id"]
     for _ in range(100):
         s = c.get(f"/api/scans/{sid}").json()
@@ -110,14 +125,10 @@ def test_full_flow_and_isolation(app):
     for p in [f"/api/scans/{sid}", f"/api/scans/{sid}/report.pdf", f"/api/scans/{sid}/findings/0/explain"]:
         assert other.get(p).status_code == 404
     assert other.post(f"/api/scans/{sid}/findings/0/chat", json={"question": "hi"}).status_code == 404
-    assert other.post(f"/api/targets/{t['id']}/verify", json={}).status_code == 404
     assert other.post("/api/scans", json={"target_id": t["id"]}).status_code == 404
     assert other.delete(f"/api/targets/{t['id']}", headers={"content-type": "application/json"}).status_code == 404
-    # ownership proof removed -> no further scans
-    fakesite.Handler.token_line = "gone"
-    assert c.post("/api/scans", json={"target_id": t["id"]}).status_code == 403
     actions = {r["action"] for r in app.state.db.all("SELECT action FROM audit_log")}
-    assert {"register", "target_verified", "scan_started", "report_downloaded"} <= actions
+    assert {"register", "target_approved", "scan_started", "report_downloaded"} <= actions
 
 def test_registration_can_be_closed(make_app):
     a = make_app(allow_registration=False)
@@ -126,8 +137,8 @@ def test_registration_can_be_closed(make_app):
 def test_inline_scan_finishes_within_the_request(make_app):
     a = make_app(inline_scans=True)
     c = signup(a); t = add(c).json()
-    fakesite.Handler.token_line = t["proof"]
-    assert c.post(f"/api/targets/{t['id']}/verify", json={}).status_code == 200
+    admin = login_as_admin(a, "admin-inline@example.com")
+    assert admin.post(f"/api/admin/targets/{t['id']}/review", json={"decision": "approved"}).status_code == 200
     sid = c.post("/api/scans", json={"target_id": t["id"]}).json()["id"]
     assert c.get(f"/api/scans/{sid}").json()["status"] == "completed"
 
@@ -137,8 +148,8 @@ def test_scan_worker_is_shared_safely_across_instances(make_app):
     # run exactly once (via Postgres's FOR UPDATE SKIP LOCKED), not twice and not never.
     a1, a2 = make_app(), make_app()
     c = signup(a1); t = add(c).json()
-    fakesite.Handler.token_line = t["proof"]
-    assert c.post(f"/api/targets/{t['id']}/verify", json={}).status_code == 200
+    admin = login_as_admin(a1, "admin-worker@example.com")
+    assert admin.post(f"/api/admin/targets/{t['id']}/review", json={"decision": "approved"}).status_code == 200
     sid = c.post("/api/scans", json={"target_id": t["id"]}).json()["id"]
     for _ in range(100):
         s = c.get(f"/api/scans/{sid}").json()
@@ -153,8 +164,8 @@ def test_scan_worker_is_shared_safely_across_instances(make_app):
 def test_scan_diff_and_history(make_app):
     a = make_app(inline_scans=True)
     c = signup(a); t = add(c).json()
-    fakesite.Handler.token_line = t["proof"]
-    assert c.post(f"/api/targets/{t['id']}/verify", json={}).status_code == 200
+    admin = login_as_admin(a, "admin-diff@example.com")
+    assert admin.post(f"/api/admin/targets/{t['id']}/review", json={"decision": "approved"}).status_code == 200
     sid1 = c.post("/api/scans", json={"target_id": t["id"]}).json()["id"]
     res1 = c.get(f"/api/scans/{sid1}").json()["result"]
     assert "resolved" not in res1 or res1.get("resolved") == []  # nothing to diff against yet

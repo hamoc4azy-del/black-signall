@@ -5,7 +5,7 @@ import base64
 import pytest
 from app import monitor
 from app.main import decode_screenshot, effective_plan
-from tests.conftest import client, signup
+from tests.conftest import client, login_as_admin, signup
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 40          # real signature; rest of the bytes don't matter to us
 JPEG = b"\xff\xd8\xff" + b"0" * 40
@@ -89,12 +89,6 @@ def test_submit_payment_rate_limited(app):
     for _ in range(5):
         assert c.post("/api/payments", json=screenshot_json()).status_code == 200
     assert c.post("/api/payments", json=screenshot_json()).status_code == 429
-
-def login_as_admin(app, email):
-    admin = signup(app, email)
-    app.state.db.all("UPDATE users SET role='admin' WHERE email=$1", email)
-    admin.headers["x-csrf-token"] = admin.post("/api/login", json={"email": email, "password": "correct horse battery"}).json()["csrf"]
-    return admin
 
 def test_admin_sees_payment_screenshot_and_can_review(app):
     payer = signup(app, "payer5@example.com")

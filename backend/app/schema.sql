@@ -41,3 +41,18 @@ CREATE INDEX IF NOT EXISTS payments_user ON payments (user_id, id DESC);
 ALTER TABLE users ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'user';
 ALTER TABLE users ADD COLUMN IF NOT EXISTS plan TEXT NOT NULL DEFAULT 'free';
 ALTER TABLE users ADD COLUMN IF NOT EXISTS plan_expires_at TIMESTAMPTZ;
+-- Ownership of a target used to be proven automatically (DNS TXT / .well-known file / meta
+-- tag -- see git history of authorization.py). That's replaced by manual admin review: a user
+-- claims ownership, an admin looks at the site and approves or rejects the claim, the same
+-- pending/approved/rejected shape already used for `payments` above.
+ALTER TABLE targets ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'pending';
+ALTER TABLE targets DROP CONSTRAINT IF EXISTS targets_status_check;
+ALTER TABLE targets ADD CONSTRAINT targets_status_check CHECK (status IN ('pending','approved','rejected'));
+ALTER TABLE targets ADD COLUMN IF NOT EXISTS note TEXT NOT NULL DEFAULT '';
+ALTER TABLE targets ADD COLUMN IF NOT EXISTS reviewed_at TIMESTAMPTZ;
+ALTER TABLE targets ADD COLUMN IF NOT EXISTS reviewed_by BIGINT REFERENCES users;
+-- Every target added before this migration has no admin decision on it yet, so it starts
+-- back at 'pending' rather than silently grandfathered in as 'approved'.
+UPDATE targets SET status = 'pending' WHERE verified_at IS NULL AND status = 'pending';
+UPDATE targets SET status = 'approved', reviewed_at = verified_at
+  WHERE verified_at IS NOT NULL AND status = 'pending';

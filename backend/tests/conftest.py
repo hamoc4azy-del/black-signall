@@ -33,3 +33,9 @@ def signup(app, email="a@example.com"):
     assert r.status_code == 200, r.text
     c.headers["x-csrf-token"] = r.json()["csrf"]
     return c
+
+def login_as_admin(app, email):
+    admin = signup(app, email)
+    app.state.db.all("UPDATE users SET role='admin' WHERE email=$1", email)
+    admin.headers["x-csrf-token"] = admin.post("/api/login", json={"email": email, "password": "correct horse battery"}).json()["csrf"]
+    return admin
