@@ -75,6 +75,7 @@ export function Home({ site }: { site: SiteConfig }) {
   const { t } = useLang();
   return (<>
     <section className="hero">
+      <img className="hero-logo" src="/static/logo-512.png" alt="BLACK SIGNAL" width={128} height={128} />
       <div className="hero-badge"><Icon d={ICONS.shield} /><span>{t('hero_badge')}</span></div>
       <h1>{t('hero_title_1')} <span className="accent">{t('hero_title_2')}</span></h1>
       <p>{t('hero_p')}</p>

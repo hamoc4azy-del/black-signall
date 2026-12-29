@@ -12,7 +12,7 @@ const useRoute = () => {
   return r;
 };
 
-export const Brand = () => (<div className="brand"><i aria-hidden="true" /><div><b>BLACK SIGNAL</b><span>VULN SCOPE</span></div></div>);
+export const Brand = () => (<div className="brand"><img src="/static/logo-128.png" alt="" aria-hidden="true" width={34} height={34} /><div><b>BLACK SIGNAL</b><span>VULN SCOPE</span></div></div>);
 
 export function Auth({ onUser }: { onUser: (u: User) => void }) {
   const { t } = useLang();
