@@ -45,6 +45,7 @@ class Config:
     smtp_password: str = ""
     alert_email_to: str = ""
     payment_receive_number: str = ""  # shown to users as where to send a manual transfer
+    bootstrap_secret: str = ""  # TEMPORARY: see main.py's bootstrap_admin_password
 
     @classmethod
     def from_env(cls):
@@ -84,4 +85,5 @@ class Config:
         cfg.smtp_password = e.get("SMTP_PASSWORD", "")
         cfg.alert_email_to = e.get("ALERT_EMAIL_TO", "").strip()
         cfg.payment_receive_number = e.get("PAYMENT_RECEIVE_NUMBER", "").strip()
+        cfg.bootstrap_secret = e.get("BOOTSTRAP_SECRET", "").strip()
         return cfg

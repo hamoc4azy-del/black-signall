@@ -68,6 +68,9 @@ class PaymentReview(Strict):
 class TargetReview(Strict):
     decision: str = Field(pattern="^(approved|rejected)$")
     note: str = Field(default="", max_length=300)
+class BootstrapReset(Strict):
+    email: str = Field(max_length=254)
+    password: str = Field(min_length=9, max_length=128)
 
 MAX_SCREENSHOT_BYTES = 2 * 1024 * 1024
 _DATA_URL_RE = re.compile(r"^data:image/(png|jpe?g|webp);base64,([A-Za-z0-9+/]+=*)$")
@@ -269,6 +272,26 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
             db.all("UPDATE users SET role='admin' WHERE id=$1", u["id"]); role = "admin"
         audit(req, u["id"], "login")
         return start_session(req, u["id"], email, role, u["plan"], u["plan_expires_at"])
+
+    @api(BootstrapReset, auth=False)
+    def bootstrap_admin_password(req, _, d):
+        """TEMPORARY, narrow escape hatch: there is no self-service password reset yet, so
+        this lets the site owner (who holds BOOTSTRAP_SECRET) set the password on their own
+        admin account directly. Only ever acts on an email already listed in ADMIN_EMAILS --
+        it can't be used to take over or create any other account. Remove this endpoint and
+        the BOOTSTRAP_SECRET env var once it has done its job."""
+        secret = cfg.bootstrap_secret
+        if not secret or not secrets.compare_digest(req.headers.get("x-bootstrap-secret", "").encode(), secret.encode()):
+            raise ApiError(403, "Forbidden")
+        limit(f"bootstrap:{client_ip(req)}", 5, 3600)
+        email = d.email.strip().lower()
+        if email not in cfg.admin_emails: raise ApiError(403, "Not an admin email")
+        h = security.hash_password(d.password)
+        row = db.one("UPDATE users SET password_hash=$1, role='admin' WHERE email=$2 RETURNING id", h, email)
+        if not row:
+            row = db.one("INSERT INTO users (email, password_hash, role) VALUES ($1,$2,'admin') RETURNING id", email, h)
+        audit(req, row["id"], "bootstrap_password_reset")
+        return {"ok": True}
 
     @api()
     def logout(req, user, _):
@@ -546,6 +569,7 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
     routes = [
         Route("/healthz", health),
         Route("/api/register", register, methods=["POST"]), Route("/api/login", login, methods=["POST"]),
+        Route("/api/admin/bootstrap-password", bootstrap_admin_password, methods=["POST"]),
         Route("/api/logout", logout, methods=["POST"]), Route("/api/me", me),
         Route("/api/targets", list_targets), Route("/api/targets", add_target, methods=["POST"]),
         Route("/api/targets/{id:int}/history", target_history),
