@@ -244,7 +244,7 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
         limit(f"reg:{client_ip(req)}", 5, 3600)
         email = d.email.strip().lower()
         if not re.fullmatch(r"[^@\s\x00-\x1f]+@[^@\s\x00-\x1f]+\.[a-z]{2,}", email): raise ApiError(422, "Enter a valid email")
-        if len(d.password) < 12: raise ApiError(422, "Password must be at least 12 characters")
+        if len(d.password) < 9: raise ApiError(422, "Password must be at least 9 characters")
         role = "admin" if email in cfg.admin_emails else "user"
         try:
             u = db.one("INSERT INTO users (email, password_hash, role) VALUES ($1,$2,$3) RETURNING id",
