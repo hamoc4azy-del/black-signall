@@ -16,9 +16,26 @@ export const Brand = () => (<div className="brand"><img src="/static/logo-128.pn
 
 export function Auth({ onUser }: { onUser: (u: User) => void }) {
   const { t } = useLang();
-  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [mode, setMode] = useState<'login' | 'register' | 'forgot'>('login');
   const [email, setEmail] = useState(''); const [password, setPassword] = useState('');
-  const [err, setErr] = useState(''); const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState(''); const [busy, setBusy] = useState(false); const [sent, setSent] = useState(false);
+  if (mode === 'forgot') return (
+    <main className="auth">
+      <Brand />
+      <form className="card" onSubmit={async (e) => {
+        e.preventDefault(); setBusy(true); setErr('');
+        try { await api('/forgot-password', 'POST', { email }); setSent(true); } catch (x) { setErr(msg(x)); } finally { setBusy(false); }
+      }}>
+        <h2>{t('auth_forgot')}</h2>
+        {sent ? <p className="muted">{t('auth_forgot_sent')}</p> : <>
+          <label>{t('auth_email')}<input type="email" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} /></label>
+          {err && <p className="error" role="alert">{err}</p>}
+          <button disabled={busy}>{busy ? t('auth_wait') : t('auth_forgot_send')}</button>
+        </>}
+        <button type="button" className="link" onClick={() => { setMode('login'); setErr(''); setSent(false); }}>{t('auth_back_to_signin')}</button>
+      </form>
+    </main>
+  );
   return (
     <main className="auth">
       <Brand />
@@ -29,15 +46,42 @@ export function Auth({ onUser }: { onUser: (u: User) => void }) {
       }}>
         <h2>{mode === 'login' ? t('auth_signin') : t('auth_register')}</h2>
         <label>{t('auth_email')}<input type="email" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} /></label>
-        <label>{t('auth_password')}<input type="password" required minLength={mode === 'register' ? 12 : 1} maxLength={128} autoComplete={mode === 'login' ? 'current-password' : 'new-password'} value={password} onChange={(e) => setPassword(e.target.value)} /></label>
+        <label>{t('auth_password')}<input type="password" required minLength={mode === 'register' ? 9 : 1} maxLength={128} autoComplete={mode === 'login' ? 'current-password' : 'new-password'} value={password} onChange={(e) => setPassword(e.target.value)} /></label>
         {mode === 'register' && <p className="muted">{t('auth_pw_hint')}</p>}
         {err && <p className="error" role="alert">{err}</p>}
         <button disabled={busy}>{busy ? t('auth_wait') : mode === 'login' ? t('auth_signin') : t('auth_register')}</button>
+        {mode === 'login' && <button type="button" className="link" onClick={() => { setMode('forgot'); setErr(''); }}>{t('auth_forgot')}</button>}
         <button type="button" className="link" onClick={() => { setMode(mode === 'login' ? 'register' : 'login'); setErr(''); }}>
           {mode === 'login' ? t('auth_need_account') : t('auth_have_account')}
         </button>
       </form>
       <p className="muted">{t('scanOnly')}</p>
+    </main>
+  );
+}
+
+export function ResetPassword({ token, onDone }: { token: string; onDone: () => void }) {
+  const { t } = useLang();
+  const [password, setPassword] = useState(''); const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false); const [done, setDone] = useState(false);
+  return (
+    <main className="auth">
+      <Brand />
+      <form className="card" onSubmit={async (e) => {
+        e.preventDefault(); setBusy(true); setErr('');
+        try { await api('/reset-password', 'POST', { token, password }); setDone(true); } catch (x) { setErr(msg(x)); } finally { setBusy(false); }
+      }}>
+        <h2>{t('auth_reset_title')}</h2>
+        {done ? <>
+          <p className="muted">{t('auth_reset_done')}</p>
+          <button type="button" onClick={onDone}>{t('auth_back_to_signin')}</button>
+        </> : <>
+          <label>{t('auth_reset_new_password')}<input type="password" required minLength={9} maxLength={128} autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} /></label>
+          <p className="muted">{t('auth_pw_hint')}</p>
+          {err && <p className="error" role="alert">{err}</p>}
+          <button disabled={busy}>{busy ? t('auth_wait') : t('auth_reset_submit')}</button>
+        </>}
+      </form>
     </main>
   );
 }
@@ -329,6 +373,8 @@ function Report({ id }: { id: number }) {
   const { t } = useLang();
   const [scan, setScan] = useState<Scan | null>(null); const [err, setErr] = useState('');
   const [pick, setPick] = useState<Severity | null>(null);
+  const [aiReport, setAiReport] = useState<{ source: string; text: string } | null>(null);
+  const [aiReportErr, setAiReportErr] = useState('');
   useEffect(() => {
     let live = true, timer = 0;
     const poll = () => api<Scan>(`/scans/${id}`).then((s) => { if (!live) return; setScan(s); if (s.status === 'queued' || s.status === 'running') timer = window.setTimeout(poll, 1000); })
@@ -352,6 +398,14 @@ function Report({ id }: { id: number }) {
       <ScoreRing score={res.summary.score} />
       <SeverityBars counts={res.summary.counts} active={pick} onPick={setPick} />
     </section>
+    <section className="card">
+      {aiReport ? <p className="explain"><b>{aiReport.source === 'ai' ? t('find_ai') : t('find_builtin')}:</b> {aiReport.text}</p> : (
+        <button className="ghost" onClick={() => api<{ source: string; text: string }>(`/scans/${scan.id}/explain-report`).then(setAiReport).catch((e) => setAiReportErr(msg(e)))}>
+          {t('rpt_ai_summary')}
+        </button>
+      )}
+      {aiReportErr && <p className="error" role="alert">{aiReportErr}</p>}
+    </section>
     <p className="muted">{res.summary.confirmed} {t('rpt_summary_1')} {res.summary.potential} {t('rpt_summary_2')}</p>
     {res.notes.map((n) => <p className="note" key={n}>{n}</p>)}
     {!!res.resolved?.length && (
@@ -370,6 +424,8 @@ function AppInner() {
   const site = useSite();
   const signIn = (u: User) => { setCsrf(u.csrf); setUser(u); };
   useEffect(() => { api<User>('/me').then(signIn).catch(() => setUser(null)); }, []);
+  const resetToken = /^reset\/(.+)$/.exec(route)?.[1];
+  if (resetToken) return <ResetPassword token={resetToken} onDone={() => { location.hash = 'login'; }} />;
   if (user === undefined) return <p className="muted pad">{t('dash_loading')}</p>;
   if (!user) {
     if (route === 'login') return <Auth onUser={signIn} />;

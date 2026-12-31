@@ -33,6 +33,35 @@ def explain(f, cfg):
         pass
     return {"source": "built-in", "text": builtin(f)}
 
+def _builtin_report(result):
+    s = result["summary"]
+    top = next((f for f in result["findings"] if f["confidence"] == "confirmed"), None) or (result["findings"][0] if result["findings"] else None)
+    lead = f" Top priority: {top['name']} ({top['severity']})." if top else " No issues were found."
+    return (f"Overall security score: {s['score']}/100 -- {s['counts'].get('Critical', 0)} critical, "
+            f"{s['counts'].get('High', 0)} high, {s['counts'].get('Medium', 0)} medium severity findings."
+            + lead)
+
+def explain_report(result, cfg):
+    """One short, plain-language summary of a whole completed scan, written for a non-expert
+    site owner. Only aggregate counts and each finding's generic name/severity/OWASP category
+    are sent -- never evidence, the scanned host, or any page content -- so the scanned site
+    can never inject instructions into the model, same guarantee as explain() above."""
+    if not cfg.anthropic_key:
+        return {"source": "built-in", "text": _builtin_report(result)}
+    lines = [f"{f['severity']}: {f['name']} (OWASP {f['owasp']})" for f in result["findings"][:25]]
+    prompt = ("A security scan of a website found the following (most important first; a non-expert site "
+              f"owner will read this, never the technical evidence):\n{chr(10).join(lines) or '(no issues found)'}\n\n"
+              f"Overall risk score: {result['summary']['score']}/100.\n"
+              "Write a plain-language summary under 180 words: what this overall means for the site owner, "
+              "and the 2-3 things they should fix first. No markdown, no headings.")
+    try:
+        text = _call(cfg, {"model": cfg.ai_model, "max_tokens": 450, "messages": [{"role": "user", "content": prompt}]})
+        if text:
+            return {"source": "ai", "text": text}
+    except Exception:
+        pass
+    return {"source": "built-in", "text": _builtin_report(result)}
+
 MAX_CHAT_TURNS = 10
 
 def chat(f, cfg, history, question):

@@ -56,3 +56,11 @@ ALTER TABLE targets ADD COLUMN IF NOT EXISTS reviewed_by BIGINT REFERENCES users
 UPDATE targets SET status = 'pending' WHERE verified_at IS NULL AND status = 'pending';
 UPDATE targets SET status = 'approved', reviewed_at = verified_at
   WHERE verified_at IS NOT NULL AND status = 'pending';
+-- Self-service password reset: a short-lived, single-use token emailed to the account's
+-- address. Only the sha256 of the token is ever stored (same pattern as `sessions.token_hash`
+-- for login cookies), so a leaked row in this table alone does not let anyone reset a password.
+CREATE TABLE IF NOT EXISTS password_resets (
+  id BIGSERIAL PRIMARY KEY, user_id BIGINT NOT NULL REFERENCES users ON DELETE CASCADE,
+  token_hash TEXT NOT NULL UNIQUE, expires_at TIMESTAMPTZ NOT NULL, used_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE INDEX IF NOT EXISTS password_resets_user ON password_resets (user_id, id DESC);

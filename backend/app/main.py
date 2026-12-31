@@ -1,5 +1,5 @@
 import base64, binascii, json, logging, os, re, secrets, threading
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -15,9 +15,10 @@ from scanner import dnsclient
 from scanner.engine import run_scan, ScanFailed, diff_against
 from scanner.net import SafeFetcher, BlockedTarget, FetchError, normalize_host
 from . import monitor, security
+from .monitor import send_email
 from .config import Config
 from .db import Database, UniqueViolation
-from .explain import explain, chat
+from .explain import explain, chat, explain_report
 from .report import build_pdf
 
 log = logging.getLogger("blacksignal")
@@ -29,6 +30,11 @@ class Strict(BaseModel):
 class Credentials(Strict):
     email: str = Field(max_length=254)
     password: str = Field(min_length=1, max_length=128)
+class ForgotPassword(Strict):
+    email: str = Field(max_length=254)
+class ResetPassword(Strict):
+    token: str = Field(min_length=1, max_length=200)
+    password: str = Field(min_length=9, max_length=128)
 class NewTarget(Strict):
     url: str = Field(min_length=3, max_length=300)
     authorized: bool
@@ -270,6 +276,40 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
         audit(req, u["id"], "login")
         return start_session(req, u["id"], email, role, u["plan"], u["plan_expires_at"])
 
+    RESET_TOKEN_TTL_MINUTES = 60
+
+    @api(ForgotPassword, auth=False)
+    def forgot_password(req, _, d):
+        """Always answers the same way whether or not the account exists, so this endpoint
+        can't be used to discover which emails are registered."""
+        email = d.email.strip().lower()
+        limit(f"forgot-ip:{client_ip(req)}", 10, 3600)
+        limit(f"forgot-acct:{email}", 5, 3600)
+        u = db.one("SELECT id FROM users WHERE email=$1", email)
+        if u:
+            token = security.new_token()
+            db.all("""INSERT INTO password_resets (user_id, token_hash, expires_at)
+                      VALUES ($1, $2, now() + make_interval(mins => $3))""",
+                   u["id"], security.token_hash(token), RESET_TOKEN_TTL_MINUTES)
+            link = f"{cfg.public_origin}/#reset/{token}"
+            send_email(cfg, email, "Reset your BLACK SIGNAL password",
+                       f"Open this link to set a new password. It expires in {RESET_TOKEN_TTL_MINUTES} minutes "
+                       f"and can only be used once:\n\n{link}\n\nIf you didn't request this, ignore this email.")
+            audit(req, u["id"], "password_reset_requested")
+        return {"ok": True}
+
+    @api(ResetPassword, auth=False)
+    def reset_password(req, _, d):
+        limit(f"reset-ip:{client_ip(req)}", 20, 3600)
+        row = db.one("""UPDATE password_resets SET used_at=now()
+                        WHERE token_hash=$1 AND used_at IS NULL AND expires_at > now()
+                        RETURNING user_id""", security.token_hash(d.token))
+        if not row: raise ApiError(400, "This reset link is invalid or has expired")
+        db.all("UPDATE users SET password_hash=$1 WHERE id=$2", security.hash_password(d.password), row["user_id"])
+        db.all("DELETE FROM sessions WHERE user_id=$1", row["user_id"])  # a reset also signs out every device
+        audit(req, row["user_id"], "password_reset_completed")
+        return {"ok": True}
+
     @api()
     def logout(req, user, _):
         db.all("DELETE FROM sessions WHERE token_hash=$1", user["token_hash"])
@@ -407,6 +447,13 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
         limit(f"ai:{user['user_id']}", 40, 3600)
         return explain(findings[i], cfg)
 
+    @api()
+    def explain_report_endpoint(req, user, _):
+        s = own_scan(user, pid(req))
+        if s["status"] != "completed" or not s["result"]: raise ApiError(409, "Scan is not complete")
+        limit(f"ai-report:{user['user_id']}", 20, 3600)
+        return explain_report(s["result"], cfg)
+
     @api(model=ChatRequest)
     def chat_finding(req, user, data):
         s = own_scan(user, pid(req)); i = req.path_params["index"]
@@ -543,9 +590,21 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
         proof = os.environ.get("OWNERSHIP_PROOF", "").strip()
         return Response(proof, media_type="text/plain") if proof else Response("Not found", 404, media_type="text/plain")
 
+    async def security_txt(req):  # RFC 9116 -- how to report a vulnerability in this site
+        if not cfg.contact_email:
+            return Response("Not found", 404, media_type="text/plain")
+        expires = (datetime.now(timezone.utc) + timedelta(days=365)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        body = (f"Contact: mailto:{cfg.contact_email}\n"
+                f"Expires: {expires}\n"
+                f"Canonical: {cfg.public_origin}/.well-known/security.txt\n"
+                f"Preferred-Languages: en, ar\n")
+        return Response(body, media_type="text/plain; charset=utf-8")
+
     routes = [
         Route("/healthz", health),
         Route("/api/register", register, methods=["POST"]), Route("/api/login", login, methods=["POST"]),
+        Route("/api/forgot-password", forgot_password, methods=["POST"]),
+        Route("/api/reset-password", reset_password, methods=["POST"]),
         Route("/api/logout", logout, methods=["POST"]), Route("/api/me", me),
         Route("/api/targets", list_targets), Route("/api/targets", add_target, methods=["POST"]),
         Route("/api/targets/{id:int}/history", target_history),
@@ -553,6 +612,7 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
         Route("/api/scans", list_scans), Route("/api/scans", create_scan, methods=["POST"]),
         Route("/api/scans/{id:int}", get_scan), Route("/api/scans/{id:int}/report.pdf", scan_pdf),
         Route("/api/scans/{id:int}/findings/{index:int}/explain", explain_finding),
+        Route("/api/scans/{id:int}/explain-report", explain_report_endpoint),
         Route("/api/scans/{id:int}/findings/{index:int}/chat", chat_finding, methods=["POST"]),
         Route("/api/admin/stats", admin_stats), Route("/api/admin/users", admin_users),
         Route("/api/admin/incidents", admin_incidents),
@@ -563,6 +623,7 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
         Route("/api/admin/payments/{id:int}/screenshot", admin_payment_screenshot),
         Route("/api/admin/payments/{id:int}/review", review_payment, methods=["POST"]),
         Route("/.well-known/black-signal.txt", ownership_file),
+        Route("/.well-known/security.txt", security_txt),
         Route("/api/config", site_config), Route("/ads.txt", ads_txt),
         Route("/", index), Mount("/static", StaticFiles(directory=static, check_dir=False))]
 

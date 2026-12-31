@@ -58,6 +58,42 @@ def test_login_rate_limit(app):
     codes = [c.post("/api/login", json={"email": "a@example.com", "password": "wrong"}).status_code for _ in range(10)]
     assert codes[0] == 401 and codes[-1] == 429
 
+def test_forgot_password_never_reveals_whether_the_account_exists(app):
+    signup(app, "has-account@example.com")
+    c = client(app)
+    known = c.post("/api/forgot-password", json={"email": "has-account@example.com"})
+    unknown = c.post("/api/forgot-password", json={"email": "nobody@example.com"})
+    assert known.status_code == unknown.status_code == 200
+    assert known.json() == unknown.json() == {"ok": True}
+
+def test_reset_password_with_a_valid_token_changes_the_password_and_signs_out_everywhere(app):
+    c = signup(app, "reset-me@example.com")
+    user_id = app.state.db.one("SELECT id FROM users WHERE email=$1", "reset-me@example.com")["id"]
+    from app import security
+    token = "a-real-token"
+    app.state.db.all("INSERT INTO password_resets (user_id, token_hash, expires_at) VALUES ($1,$2, now() + interval '1 hour')",
+                      user_id, security.token_hash(token))
+    r = client(app).post("/api/reset-password", json={"token": token, "password": "a brand new password"})
+    assert r.status_code == 200 and r.json() == {"ok": True}
+    # the old session is dead...
+    assert c.get("/api/me").status_code == 401
+    # ...and the new password actually works, the old one no longer does
+    assert client(app).post("/api/login", json={"email": "reset-me@example.com", "password": "correct horse battery"}).status_code == 401
+    assert client(app).post("/api/login", json={"email": "reset-me@example.com", "password": "a brand new password"}).status_code == 200
+    # a used-up token can't be replayed
+    assert client(app).post("/api/reset-password", json={"token": token, "password": "another password entirely"}).status_code == 400
+
+def test_reset_password_rejects_unknown_or_expired_tokens(app):
+    signup(app, "reset-me2@example.com")
+    user_id = app.state.db.one("SELECT id FROM users WHERE email=$1", "reset-me2@example.com")["id"]
+    from app import security
+    expired = "an-expired-token"
+    app.state.db.all("INSERT INTO password_resets (user_id, token_hash, expires_at) VALUES ($1,$2, now() - interval '1 minute')",
+                      user_id, security.token_hash(expired))
+    c = client(app)
+    assert c.post("/api/reset-password", json={"token": "no-such-token", "password": "a brand new password"}).status_code == 400
+    assert c.post("/api/reset-password", json={"token": expired, "password": "a brand new password"}).status_code == 400
+
 def test_logout_ends_session(app):
     c = signup(app); tok = c.cookies["__Host-bs_session"]
     assert c.post("/api/logout", json={}).status_code == 200
@@ -117,12 +153,14 @@ def test_full_flow_and_isolation(app):
     text = "".join(p.extract_text() for p in PdfReader(io.BytesIO(pdf.content)).pages)
     assert "BLACK SIGNAL" in text and "Environment file publicly readable" in text and "topsecretvalue" not in text
     assert c.get(f"/api/scans/{sid}/findings/0/explain").json()["source"] == "built-in"
+    report = c.get(f"/api/scans/{sid}/explain-report")
+    assert report.status_code == 200 and report.json()["source"] == "built-in" and "score" in report.json()["text"].lower()
     chat_r = c.post(f"/api/scans/{sid}/findings/0/chat", json={"question": "How do I fix this?", "history": []})
     assert chat_r.status_code == 200 and chat_r.json()["source"] == "built-in"
     assert c.post(f"/api/scans/{sid}/findings/0/chat", json={"question": ""}).status_code == 422
     assert c.get("/api/scans").json()[0]["summary"]["score"] < 50
     other = signup(app, "b@example.com")
-    for p in [f"/api/scans/{sid}", f"/api/scans/{sid}/report.pdf", f"/api/scans/{sid}/findings/0/explain"]:
+    for p in [f"/api/scans/{sid}", f"/api/scans/{sid}/report.pdf", f"/api/scans/{sid}/findings/0/explain", f"/api/scans/{sid}/explain-report"]:
         assert other.get(p).status_code == 404
     assert other.post(f"/api/scans/{sid}/findings/0/chat", json={"question": "hi"}).status_code == 404
     assert other.post("/api/scans", json={"target_id": t["id"]}).status_code == 404
@@ -250,6 +288,14 @@ def test_ownership_file_only_serves_configured_value(app, monkeypatch):
     monkeypatch.setenv("OWNERSHIP_PROOF", "black-signal-verify=abc")
     r = c.get("/.well-known/black-signal.txt")
     assert r.status_code == 200 and r.text == "black-signal-verify=abc"
+
+def test_security_txt_only_serves_when_a_real_contact_is_configured(app, make_app):
+    assert client(app).get("/.well-known/security.txt").status_code == 404  # no CONTACT_EMAIL in the base test config
+    a = make_app(contact_email="security@example.com")
+    r = client(a).get("/.well-known/security.txt")
+    assert r.status_code == 200
+    assert "Contact: mailto:security@example.com" in r.text
+    assert "Expires: 20" in r.text and "Canonical: " in r.text
 
 def test_ads_off_by_default_and_no_placeholder_ads_txt(app):
     c = client(app)

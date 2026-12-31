@@ -13,6 +13,25 @@ from urllib.request import Request, urlopen
 
 log = logging.getLogger("blacksignal")
 
+def send_email(cfg, to, subject, body):
+    """Plain SMTP send to an arbitrary recipient (unlike Alerter._email below, which only
+    ever sends to the site owner's own fixed alert address). Used for account-facing mail
+    such as password-reset links. Best-effort: never raises, so a mail outage never breaks
+    the request that triggered it -- the caller decides what, if anything, to tell the user."""
+    if not cfg.smtp_host: return False
+    try:
+        msg = EmailMessage()
+        msg["Subject"], msg["From"], msg["To"] = subject, cfg.smtp_user or "no-reply@localhost", to
+        msg.set_content(body)
+        with smtplib.SMTP(cfg.smtp_host, cfg.smtp_port, timeout=10) as s:
+            s.starttls()
+            if cfg.smtp_user: s.login(cfg.smtp_user, cfg.smtp_password)
+            s.send_message(msg)
+        return True
+    except (smtplib.SMTPException, OSError):
+        log.exception("email send failed")
+        return False
+
 def check_url(url, timeout=10):
     """A plain HTTPS GET against our own health endpoint -- not SafeFetcher, which exists to
     guard against SSRF when fetching a URL *supplied by a user*; this URL is our own
@@ -39,7 +58,7 @@ class Alerter:
         if self.cfg.telegram_bot_token and self.cfg.telegram_chat_id:
             sent = self._telegram(subject, body) or sent
         if self.cfg.smtp_host and self.cfg.alert_email_to:
-            sent = self._email(subject, body) or sent
+            sent = send_email(self.cfg, self.cfg.alert_email_to, subject, body) or sent
         if not sent:
             log.warning("ALERT (no channel configured or all failed): %s - %s", subject, body)
         return sent
@@ -57,22 +76,6 @@ class Alerter:
             log.exception("telegram alert failed")
             return False
 
-    def _email(self, subject, body):
-        try:
-            msg = EmailMessage()
-            msg["Subject"] = subject
-            msg["From"] = self.cfg.smtp_user or "alerts@localhost"
-            msg["To"] = self.cfg.alert_email_to
-            msg.set_content(body)
-            with smtplib.SMTP(self.cfg.smtp_host, self.cfg.smtp_port, timeout=10) as s:
-                s.starttls()
-                if self.cfg.smtp_user:
-                    s.login(self.cfg.smtp_user, self.cfg.smtp_password)
-                s.send_message(msg)
-            return True
-        except (smtplib.SMTPException, OSError):
-            log.exception("email alert failed")
-            return False
 
 class UptimeMonitor:
     """Polls `check()` every `interval` seconds. Only alerts (and records an incident) on a
