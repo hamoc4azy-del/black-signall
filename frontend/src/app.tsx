@@ -1,9 +1,10 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { api, setCsrf, type Scan, type Severity, type Target, type User } from './api';
 import { ScoreRing, SeverityBars, SEVERITIES } from './charts';
 import { FindingCard } from './finding';
 import { AdSlot, Footer, Home, Page, PAGES, useSite } from './pages';
 import { LangProvider, LangToggle, useLang } from './i18n';
+import { getSettings, playSound, setSettings, subscribe, type ExperienceSettings } from './sound';
 
 const msg = (e: unknown) => (e as Error).message;
 const useRoute = () => {
@@ -158,7 +159,7 @@ function Targets({ user }: { user: User }) {
         {tg.status === 'pending' && <p className="muted">{t('tgt_pending_hint')}</p>}
         {tg.status === 'rejected' && <p className="error">{tg.note || t('tgt_rejected_hint')}</p>}
         <div className="actions">
-          {tg.status === 'approved' && <button disabled={busy} onClick={() => run(async () => { setScanning(tg.host); try { const r = await api<{ id: number }>('/scans', 'POST', { target_id: tg.id }); location.hash = `scan/${r.id}`; } finally { setScanning(''); } })}>{t('tgt_start_scan')}</button>}
+          {tg.status === 'approved' && <button disabled={busy} onClick={() => run(async () => { playSound('scan_start'); setScanning(tg.host); try { const r = await api<{ id: number }>('/scans', 'POST', { target_id: tg.id }); location.hash = `scan/${r.id}`; } finally { setScanning(''); } })}>{t('tgt_start_scan')}</button>}
           {tg.status === 'approved' && <a className="ghost button" href={`#history/${tg.id}`}>{t('hist_title')}</a>}
           <button className="ghost" disabled={busy} onClick={() => confirm(`${t('tgt_remove_confirm')} ${tg.host}?`) && run(() => api(`/targets/${tg.id}`, 'DELETE'))}>{t('tgt_remove')}</button>
         </div>
@@ -375,11 +376,24 @@ function Report({ id }: { id: number }) {
   const [pick, setPick] = useState<Severity | null>(null);
   const [aiReport, setAiReport] = useState<{ source: string; text: string } | null>(null);
   const [aiReportErr, setAiReportErr] = useState('');
+  const lastStage = useRef<string | undefined>(undefined);
+  const announced = useRef(false);
   useEffect(() => {
     let live = true, timer = 0;
-    const poll = () => api<Scan>(`/scans/${id}`).then((s) => { if (!live) return; setScan(s); if (s.status === 'queued' || s.status === 'running') timer = window.setTimeout(poll, 1000); })
-      .catch((e) => live && setErr(msg(e)));
-    setScan(null); setErr(''); poll();
+    const poll = () => api<Scan>(`/scans/${id}`).then((s) => {
+      if (!live) return;
+      // Real backend-reported stage text -- only cue a sound when it actually
+      // advances, never on a fixed timer, so this never fakes progress.
+      if (s.stage && s.stage !== lastStage.current) { lastStage.current = s.stage; if (s.status === 'running') playSound('scan_stage'); }
+      if (s.result && !announced.current) {
+        announced.current = true;
+        const counts = s.result.summary.counts as Record<string, number>;
+        playSound((counts.Critical || counts.High) ? 'scan_warning' : 'scan_success');
+      }
+      setScan(s);
+      if (s.status === 'queued' || s.status === 'running') timer = window.setTimeout(poll, 1000);
+    }).catch((e) => live && setErr(msg(e)));
+    setScan(null); setErr(''); lastStage.current = undefined; announced.current = false; poll();
     return () => { live = false; clearTimeout(timer); };
   }, [id]);
   if (!scan) return <p className={err ? 'error' : 'muted'}>{err || t('rpt_loading')}</p>;
@@ -417,12 +431,48 @@ function Report({ id }: { id: number }) {
   </>);
 }
 
+export function Settings() {
+  const { t } = useLang();
+  const [s, setS] = useState<ExperienceSettings>(getSettings());
+  useEffect(() => subscribe(setS), []);
+  return (<>
+    <h1>{t('set_title')}</h1>
+    <section className="card">
+      <label className="check"><input type="checkbox" checked={s.sound} onChange={(e) => setSettings({ sound: e.target.checked })} />{t('set_sound')}</label>
+      <label>{t('set_volume')}
+        <input type="range" min={0} max={100} value={Math.round(s.volume * 100)} disabled={!s.sound}
+          onChange={(e) => setSettings({ volume: Number(e.target.value) / 100 })}
+          onMouseUp={() => playSound('click')} onKeyUp={() => playSound('click')} />
+      </label>
+      <label className="check"><input type="checkbox" checked={s.notifySound} disabled={!s.sound} onChange={(e) => setSettings({ notifySound: e.target.checked })} />{t('set_notify_sound')}</label>
+      <label className="check"><input type="checkbox" checked={s.anim} onChange={(e) => setSettings({ anim: e.target.checked })} />{t('set_anim')}</label>
+      <p className="muted">{t('set_hint')}</p>
+    </section>
+  </>);
+}
+
+// Global, delegated UI click/nav sound -- one listener instead of touching
+// every button, so new buttons anywhere automatically get the right cue.
+function useGlobalUiSound() {
+  useEffect(() => {
+    const onClick = (e: MouseEvent) => {
+      const target = e.target as Element | null;
+      if (!target) return;
+      if (target.closest('nav a, .rows a, a.button')) { playSound('nav'); return; }
+      if (target.closest('button:not(:disabled)')) playSound('click');
+    };
+    document.addEventListener('click', onClick, true);
+    return () => document.removeEventListener('click', onClick, true);
+  }, []);
+}
+
 function AppInner() {
   const { t } = useLang();
   const [user, setUser] = useState<User | null | undefined>(undefined);
   const route = useRoute();
   const site = useSite();
   const signIn = (u: User) => { setCsrf(u.csrf); setUser(u); };
+  useGlobalUiSound();
   useEffect(() => { api<User>('/me').then(signIn).catch(() => setUser(null)); }, []);
   const resetToken = /^reset\/(.+)$/.exec(route)?.[1];
   if (resetToken) return <ResetPassword token={resetToken} onDone={() => { location.hash = 'login'; }} />;
@@ -443,11 +493,12 @@ function AppInner() {
           <a href="#targets" aria-current={route === 'targets' ? 'page' : undefined}>{t('nav_targets')}</a>
           <a href="#payment" aria-current={route === 'payment' ? 'page' : undefined}>{t('nav_payment')}</a>
           {user.role === 'admin' && <a href="#admin" aria-current={route === 'admin' ? 'page' : undefined}>{t('nav_admin')}</a>}
+          <a href="#settings" aria-current={route === 'settings' ? 'page' : undefined}>{t('nav_settings')}</a>
           <button className="link" onClick={() => api('/logout', 'POST').finally(() => { setUser(null); location.hash = ''; })}>{t('nav_signout')}</button>
           <LangToggle />
         </nav>
       </header>
-      <main>{scanId ? <Report id={Number(scanId)} /> : historyId ? <History id={Number(historyId)} /> : route === 'targets' ? <Targets user={user} /> : route === 'payment' ? <Payment site={site} user={user} /> : route === 'admin' && user.role === 'admin' ? <Admin /> : PAGES.includes(route) ? <Page route={route} site={site} /> : <><Dashboard /><AdSlot site={site} /></>}</main>
+      <main>{scanId ? <Report id={Number(scanId)} /> : historyId ? <History id={Number(historyId)} /> : route === 'targets' ? <Targets user={user} /> : route === 'payment' ? <Payment site={site} user={user} /> : route === 'admin' && user.role === 'admin' ? <Admin /> : route === 'settings' ? <Settings /> : PAGES.includes(route) ? <Page route={route} site={site} /> : <><Dashboard /><AdSlot site={site} /></>}</main>
       <Footer />
     </div>
   );

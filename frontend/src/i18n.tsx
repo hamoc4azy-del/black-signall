@@ -5,7 +5,10 @@ export type Lang = 'en' | 'ar';
 const DICT: Record<Lang, Record<string, string>> = {
   en: {
     tagline: 'Discover. Analyze. Secure.', scanOnly: 'Scan only websites you own or are explicitly authorized to test.',
-    nav_dashboard: 'Dashboard', nav_targets: 'Targets', nav_payment: 'Payment', nav_admin: 'Admin', nav_signout: 'Sign out', nav_about: 'About', nav_signin: 'Sign in',
+    nav_dashboard: 'Dashboard', nav_targets: 'Targets', nav_payment: 'Payment', nav_admin: 'Admin', nav_settings: 'Settings', nav_signout: 'Sign out', nav_about: 'About', nav_signin: 'Sign in',
+    set_title: 'Experience settings', set_sound: 'Sound effects', set_volume: 'Volume',
+    set_notify_sound: 'Notification sounds', set_anim: 'Animation effects',
+    set_hint: 'Nothing plays automatically when you open the site. These preferences are saved on this device.',
     auth_signin: 'Sign in', auth_register: 'Create account', auth_email: 'Email', auth_password: 'Password',
     auth_pw_hint: 'At least 9 characters.', auth_wait: 'Please wait…',
     auth_need_account: 'Need an account? Register', auth_have_account: 'Have an account? Sign in',
@@ -95,7 +98,10 @@ const DICT: Record<Lang, Record<string, string>> = {
   },
   ar: {
     tagline: 'اكتشف. حلّل. أمّن.', scanOnly: 'افحص فقط المواقع التي تملكها أو لديك تصريح صريح بفحصها.',
-    nav_dashboard: 'لوحة التحكم', nav_targets: 'الأهداف', nav_payment: 'الدفع', nav_admin: 'الإدارة', nav_signout: 'تسجيل الخروج', nav_about: 'من نحن', nav_signin: 'تسجيل الدخول',
+    nav_dashboard: 'لوحة التحكم', nav_targets: 'الأهداف', nav_payment: 'الدفع', nav_admin: 'الإدارة', nav_settings: 'الإعدادات', nav_signout: 'تسجيل الخروج', nav_about: 'من نحن', nav_signin: 'تسجيل الدخول',
+    set_title: 'إعدادات التجربة', set_sound: 'المؤثرات الصوتية', set_volume: 'مستوى الصوت',
+    set_notify_sound: 'أصوات الإشعارات', set_anim: 'المؤثرات الحركية',
+    set_hint: 'لا يعمل أي صوت تلقائيًا عند فتح الموقع. تُحفظ هذه التفضيلات على هذا الجهاز فقط.',
     auth_signin: 'تسجيل الدخول', auth_register: 'إنشاء حساب', auth_email: 'البريد الإلكتروني', auth_password: 'كلمة المرور',
     auth_pw_hint: '9 أحرف على الأقل.', auth_wait: 'جارٍ المعالجة…',
     auth_need_account: 'ليس لديك حساب؟ سجّل', auth_have_account: 'لديك حساب؟ سجّل الدخول',
