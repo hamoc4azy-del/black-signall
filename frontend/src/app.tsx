@@ -378,6 +378,7 @@ function Report({ id }: { id: number }) {
   const [aiReportErr, setAiReportErr] = useState('');
   const lastStage = useRef<string | undefined>(undefined);
   const announced = useRef(false);
+  const [flash, setFlash] = useState<'' | 'flash-ok' | 'flash-warn'>('');
   useEffect(() => {
     let live = true, timer = 0;
     const poll = () => api<Scan>(`/scans/${id}`).then((s) => {
@@ -388,12 +389,14 @@ function Report({ id }: { id: number }) {
       if (s.result && !announced.current) {
         announced.current = true;
         const counts = s.result.summary.counts as Record<string, number>;
-        playSound((counts.Critical || counts.High) ? 'scan_warning' : 'scan_success');
+        const bad = !!(counts.Critical || counts.High);
+        playSound(bad ? 'scan_warning' : 'scan_success');
+        setFlash(bad ? 'flash-warn' : 'flash-ok');
       }
       setScan(s);
       if (s.status === 'queued' || s.status === 'running') timer = window.setTimeout(poll, 1000);
     }).catch((e) => live && setErr(msg(e)));
-    setScan(null); setErr(''); lastStage.current = undefined; announced.current = false; poll();
+    setScan(null); setErr(''); lastStage.current = undefined; announced.current = false; setFlash(''); poll();
     return () => { live = false; clearTimeout(timer); };
   }, [id]);
   if (!scan) return <p className={err ? 'error' : 'muted'}>{err || t('rpt_loading')}</p>;
@@ -408,7 +411,7 @@ function Report({ id }: { id: number }) {
     </div>);
   return (<>
     <div className="head"><h1>{scan.host}</h1><a className="button" href={`/api/scans/${scan.id}/report.pdf`}>{t('rpt_download')}</a></div>
-    <section className="card overview">
+    <section className={`card overview ${flash}`}>
       <ScoreRing score={res.summary.score} />
       <SeverityBars counts={res.summary.counts} active={pick} onPick={setPick} />
     </section>
@@ -480,7 +483,7 @@ function AppInner() {
   if (!user) {
     if (route === 'login') return <Auth onUser={signIn} />;
     return (<div className="shell"><header><a href="#" className="nolink"><Brand /></a><nav><a href="#about">{t('nav_about')}</a><a href="#login">{t('nav_signin')}</a><LangToggle /></nav></header>
-      <main>{PAGES.includes(route) ? <Page route={route} site={site} /> : <Home site={site} />}</main><Footer /></div>);
+      <main key={route}>{PAGES.includes(route) ? <Page route={route} site={site} /> : <Home site={site} />}</main><Footer /></div>);
   }
   const scanId = /^scan\/(\d+)$/.exec(route)?.[1];
   const historyId = /^history\/(\d+)$/.exec(route)?.[1];
@@ -498,7 +501,7 @@ function AppInner() {
           <LangToggle />
         </nav>
       </header>
-      <main>{scanId ? <Report id={Number(scanId)} /> : historyId ? <History id={Number(historyId)} /> : route === 'targets' ? <Targets user={user} /> : route === 'payment' ? <Payment site={site} user={user} /> : route === 'admin' && user.role === 'admin' ? <Admin /> : route === 'settings' ? <Settings /> : PAGES.includes(route) ? <Page route={route} site={site} /> : <><Dashboard /><AdSlot site={site} /></>}</main>
+      <main key={route}>{scanId ? <Report id={Number(scanId)} /> : historyId ? <History id={Number(historyId)} /> : route === 'targets' ? <Targets user={user} /> : route === 'payment' ? <Payment site={site} user={user} /> : route === 'admin' && user.role === 'admin' ? <Admin /> : route === 'settings' ? <Settings /> : PAGES.includes(route) ? <Page route={route} site={site} /> : <><Dashboard /><AdSlot site={site} /></>}</main>
       <Footer />
     </div>
   );
