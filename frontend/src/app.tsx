@@ -472,10 +472,12 @@ function useGlobalUiSound() {
 function AppInner() {
   const { t } = useLang();
   const [user, setUser] = useState<User | null | undefined>(undefined);
+  const [navOpen, setNavOpen] = useState(false);
   const route = useRoute();
   const site = useSite();
   const signIn = (u: User) => { setCsrf(u.csrf); setUser(u); };
   useGlobalUiSound();
+  useEffect(() => { setNavOpen(false); }, [route]);
   useEffect(() => { api<User>('/me').then(signIn).catch(() => setUser(null)); }, []);
   const resetToken = /^reset\/(.+)$/.exec(route)?.[1];
   if (resetToken) return <ResetPassword token={resetToken} onDone={() => { location.hash = 'login'; }} />;
@@ -491,7 +493,10 @@ function AppInner() {
     <div className="shell">
       <header>
         <Brand />
-        <nav>
+        <button className="hamburger" aria-label={t('nav_menu')} aria-expanded={navOpen} onClick={() => setNavOpen((v) => !v)}>
+          <span /><span /><span />
+        </button>
+        <nav className={navOpen ? 'open' : ''} onClick={(e) => { if ((e.target as Element).closest('a,button')) setNavOpen(false); }}>
           <a href="#dashboard" aria-current={route === 'dashboard' ? 'page' : undefined}>{t('nav_dashboard')}</a>
           <a href="#targets" aria-current={route === 'targets' ? 'page' : undefined}>{t('nav_targets')}</a>
           <a href="#payment" aria-current={route === 'payment' ? 'page' : undefined}>{t('nav_payment')}</a>
