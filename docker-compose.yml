@@ -25,7 +25,6 @@ services:
       PUBLIC_ORIGIN: https://${DOMAIN:?set in .env}
       TRUSTED_PROXY_HOPS: "1"
       ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-true}
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     depends_on: {db: {condition: service_healthy}}
     read_only: true
     tmpfs: [/tmp]

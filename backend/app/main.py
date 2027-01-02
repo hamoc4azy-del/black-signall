@@ -445,14 +445,14 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
         findings = (s["result"] or {}).get("findings", [])
         if i >= len(findings): raise ApiError(404, "Not found")
         limit(f"ai:{user['user_id']}", 40, 3600)
-        return explain(findings[i], cfg)
+        return explain(findings[i])
 
     @api()
     def explain_report_endpoint(req, user, _):
         s = own_scan(user, pid(req))
         if s["status"] != "completed" or not s["result"]: raise ApiError(409, "Scan is not complete")
         limit(f"ai-report:{user['user_id']}", 20, 3600)
-        return explain_report(s["result"], cfg)
+        return explain_report(s["result"])
 
     @api(model=ChatRequest)
     def chat_finding(req, user, data):
@@ -460,7 +460,7 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
         findings = (s["result"] or {}).get("findings", [])
         if i >= len(findings): raise ApiError(404, "Not found")
         limit(f"ai-chat:{user['user_id']}", 30, 3600)
-        return chat(findings[i], cfg, [t.model_dump() for t in data.history], data.question)
+        return chat(findings[i], [t.model_dump() for t in data.history], data.question)
 
     @api()
     def admin_stats(req, user, _):
