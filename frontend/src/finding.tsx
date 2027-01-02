@@ -27,7 +27,12 @@ function FindingChat({ scanId, index }: { scanId: number; index: number }) {
   return (
     <div className="chat">
       <h4>{t('find_chat_title')}</h4>
-      <div className="chat-log">{turns.map((m, i) => <p key={i} className={'chat-msg ' + m.role}><b>{m.role === 'user' ? t('find_chat_you') : t('find_ai')}:</b> {m.text}</p>)}</div>
+      <div className="chat-log">{turns.map((m, i) => (
+        <p key={i} className={'chat-msg ' + m.role}>
+          <b>{m.role === 'user' ? t('find_chat_you') : t('find_ai')}</b>
+          <span dir="auto">{m.text}</span>
+        </p>
+      ))}</div>
       <form onSubmit={(e) => { e.preventDefault(); send(); }} className="chat-input">
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('find_chat_placeholder')} maxLength={2000} disabled={busy} />
         <button disabled={busy || !q.trim()}>{t('find_chat_send')}</button>
@@ -71,7 +76,12 @@ export function FindingCard({ f, scanId, index }: { f: Finding; scanId: number; 
         <button className="ghost" onClick={() => api<{ source: string; text: string }>(`/scans/${scanId}/findings/${index}/explain`).then(setExplanation).catch((e) => setErr(e.message))}>
           {t('find_explain')}
         </button>
-        {explanation && <p className="explain"><b>{explanation.source === 'ai' ? t('find_ai') : t('find_builtin')}:</b> {explanation.text}</p>}
+        {explanation && (
+          <div className="explain">
+            <b>{explanation.source === 'ai' ? t('find_ai') : t('find_builtin')}</b>
+            <p dir="auto">{explanation.text}</p>
+          </div>
+        )}
         {err && <p className="error">{err}</p>}
         <FindingChat scanId={scanId} index={index} />
       </div>

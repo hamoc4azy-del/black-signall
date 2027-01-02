@@ -586,6 +586,23 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
 
     async def index(req): return FileResponse(static / "index.html")
 
+    async def robots_txt(req):
+        origin = cfg.public_origin or ""
+        body = "User-agent: *\nAllow: /\nDisallow: /api/\n" + (f"Sitemap: {origin}/sitemap.xml\n" if origin else "")
+        return Response(body, media_type="text/plain; charset=utf-8")
+
+    async def sitemap_xml(req):
+        # The app is a single-page client: every server path other than "/" either is an
+        # API route or 404s, so the only real, fetchable document to list is "/" itself --
+        # listing the client-side "#about" style routes would be a fake entry (they're not
+        # separate server resources), which we don't do.
+        origin = cfg.public_origin or f"{req.url.scheme}://{req.url.netloc}"
+        body = ('<?xml version="1.0" encoding="UTF-8"?>\n'
+                '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+                f"  <url><loc>{origin}/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>\n"
+                "</urlset>\n")
+        return Response(body, media_type="application/xml; charset=utf-8")
+
     async def ownership_file(req):  # lets the operator prove control of this very site
         proof = os.environ.get("OWNERSHIP_PROOF", "").strip()
         return Response(proof, media_type="text/plain") if proof else Response("Not found", 404, media_type="text/plain")
@@ -625,6 +642,7 @@ def create_app(cfg: Config | None = None, *, fetcher_factory=SafeFetcher, dns_qu
         Route("/.well-known/black-signal.txt", ownership_file),
         Route("/.well-known/security.txt", security_txt),
         Route("/api/config", site_config), Route("/ads.txt", ads_txt),
+        Route("/robots.txt", robots_txt), Route("/sitemap.xml", sitemap_xml),
         Route("/", index), Mount("/static", StaticFiles(directory=static, check_dir=False))]
 
     app = Starlette(routes=routes)

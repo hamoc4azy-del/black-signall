@@ -31,6 +31,13 @@ export function CapabilityRow() {
   );
 }
 
+// Real plan prices and per-plan target limits -- kept in sync by hand with the same
+// constants in backend/app/main.py (PLAN_PRICES_EGP / PLAN_TARGET_LIMITS), which is what
+// actually validates and enforces them server-side. Never invent a number here that the
+// backend wouldn't also charge or allow.
+export const PLAN_PRICES_EGP: Record<string, number> = { pro: 99, advanced: 199, business: 399 };
+const PLAN_TARGET_LIMITS: Record<string, number> = { free: 3, pro: 10, advanced: 25, business: 100 };
+
 export function useSite() {
   const [site, setSite] = useState<SiteConfig>({ contact_email: '', adsense_client: '', adsense_slot: '', payment_receive_number: '' });
   useEffect(() => { api<SiteConfig>('/config').then(setSite).catch(() => undefined); }, []);
@@ -92,6 +99,35 @@ export function Home({ site }: { site: SiteConfig }) {
       <li>{t('checks_1')}</li><li>{t('checks_2')}</li><li>{t('checks_3')}</li>
       <li>{t('checks_4')}</li><li>{t('checks_5')}</li><li>{t('checks_6')}</li><li>{t('checks_7')}</li>
     </ul>
+    <h2>{t('about_how')}</h2>
+    <ol className="steps">
+      <li><b>{t('about_step1')}</b></li>
+      <li><b>{t('about_step2')}</b></li>
+      <li><b>{t('about_step3')}</b></li>
+    </ol>
+    <h2>{t('home_pricing_title')}</h2>
+    <p className="muted">{t('home_pricing_sub')}</p>
+    <div className="pricing">
+      <div className="price-card">
+        <h3>{t('pay_plan_free')}</h3>
+        <div className="price-amount">{t('home_plan_price_free')}</div>
+        <p className="muted">{t('home_plan_sites').replace('{n}', String(PLAN_TARGET_LIMITS.free))}</p>
+      </div>
+      {(['pro', 'advanced', 'business'] as const).map((p) => (
+        <div className="price-card" key={p}>
+          <h3>{t(`pay_plan_${p}`)}</h3>
+          <div className="price-amount">{t('home_plan_price').replace('{price}', String(PLAN_PRICES_EGP[p]))}</div>
+          <p className="muted">{t('home_plan_sites').replace('{n}', String(PLAN_TARGET_LIMITS[p]))}</p>
+        </div>
+      ))}
+    </div>
+    <div className="actions"><a className="button" href="#login">{t('home_plan_cta')}</a></div>
+    <h2>{t('home_faq_title')}</h2>
+    <div className="faq">
+      <div className="faq-item"><b>{t('home_faq_q1')}</b><p>{t('home_faq_a1')}</p></div>
+      <div className="faq-item"><b>{t('home_faq_q2')}</b><p>{t('home_faq_a2')}</p></div>
+      <div className="faq-item"><b>{t('home_faq_q3')}</b><p>{t('home_faq_a3')}</p></div>
+    </div>
     <AdSlot site={site} />
   </>);
 }

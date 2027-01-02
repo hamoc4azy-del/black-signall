@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { api, setCsrf, type Scan, type Severity, type Target, type User } from './api';
 import { ScoreRing, SeverityBars, SEVERITIES } from './charts';
 import { FindingCard } from './finding';
-import { AdSlot, Footer, Home, Page, PAGES, useSite } from './pages';
+import { AdSlot, Footer, Home, Page, PAGES, PLAN_PRICES_EGP, useSite } from './pages';
 import { LangProvider, LangToggle, useLang } from './i18n';
 import { getSettings, playSound, setSettings, subscribe, type ExperienceSettings } from './sound';
 
@@ -191,8 +191,6 @@ function fileToDataUrl(file: File): Promise<string> {
     r.readAsDataURL(file);
   });
 }
-
-const PLAN_PRICES_EGP: Record<string, number> = { pro: 99, advanced: 199, business: 399 };
 
 function Payment({ site, user }: { site: import('./api').SiteConfig; user: User }) {
   const { t } = useLang();
@@ -435,7 +433,12 @@ function Report({ id }: { id: number }) {
       <SeverityBars counts={res.summary.counts} active={pick} onPick={setPick} />
     </section>
     <section className="card">
-      {aiReport ? <p className="explain"><b>{aiReport.source === 'ai' ? t('find_ai') : t('find_builtin')}:</b> {aiReport.text}</p> : (
+      {aiReport ? (
+        <div className="explain">
+          <b>{aiReport.source === 'ai' ? t('find_ai') : t('find_builtin')}</b>
+          <p dir="auto">{aiReport.text}</p>
+        </div>
+      ) : (
         <button className="ghost" onClick={() => api<{ source: string; text: string }>(`/scans/${scan.id}/explain-report`).then(setAiReport).catch((e) => setAiReportErr(msg(e)))}>
           {t('rpt_ai_summary')}
         </button>
