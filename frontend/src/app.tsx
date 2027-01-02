@@ -379,6 +379,8 @@ function Report({ id }: { id: number }) {
   const lastStage = useRef<string | undefined>(undefined);
   const announced = useRef(false);
   const [flash, setFlash] = useState<'' | 'flash-ok' | 'flash-warn'>('');
+  const [recheckBusy, setRecheckBusy] = useState(false);
+  const [recheckErr, setRecheckErr] = useState('');
   useEffect(() => {
     let live = true, timer = 0;
     const poll = () => api<Scan>(`/scans/${id}`).then((s) => {
@@ -410,7 +412,24 @@ function Report({ id }: { id: number }) {
       <progress max={100} value={scan.progress}>{scan.progress}%</progress>
     </div>);
   return (<>
-    <div className="head"><h1>{scan.host}</h1><a className="button" href={`/api/scans/${scan.id}/report.pdf`}>{t('rpt_download')}</a></div>
+    <div className="head">
+      <h1>{scan.host}</h1>
+      <div className="actions">
+        <button className="ghost" disabled={recheckBusy} onClick={async () => {
+          setRecheckBusy(true); setRecheckErr('');
+          try {
+            const targets = await api<Target[]>('/targets');
+            const tg = targets.find((x) => x.host === scan.host && x.status === 'approved');
+            if (!tg) throw new Error(t('rpt_recheck_no_target'));
+            playSound('scan_start');
+            const r = await api<{ id: number }>('/scans', 'POST', { target_id: tg.id });
+            location.hash = `scan/${r.id}`;
+          } catch (e) { setRecheckErr(msg(e)); } finally { setRecheckBusy(false); }
+        }}>{t('rpt_recheck')}</button>
+        <a className="button" href={`/api/scans/${scan.id}/report.pdf`}>{t('rpt_download')}</a>
+      </div>
+    </div>
+    {recheckErr && <p className="error" role="alert">{recheckErr}</p>}
     <section className={`card overview ${flash}`}>
       <ScoreRing score={res.summary.score} />
       <SeverityBars counts={res.summary.counts} active={pick} onPick={setPick} />
